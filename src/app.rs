@@ -405,6 +405,8 @@ enum Action {
     AnalyzeUsage(PathBuf),
     Undo,
     StartDrag,
+    /// Windows-Kontextmenü: `true` = freie Fläche, `false` = markierte Elemente
+    ShellMenu(bool),
 }
 
 pub struct ExplorerApp {
@@ -425,6 +427,9 @@ pub struct ExplorerApp {
     /// Ablageziele des aktuellen Bildes; spätere liegen über früheren.
     drop_zones: Vec<(egui::Rect, PathBuf)>,
     window: Option<crate::dragdrop::Window>,
+    shell_menu: Option<crate::shellmenu::ShellMenu>,
+    /// Offenes Windows-Menü: Spalte, Ziel und späteres Ergebnis.
+    shell_pending: Option<(usize, crate::shellmenu::Target, crate::shellmenu::Pending)>,
     dialog: Option<Dialog>,
     /// Wie viele Bilder der aktuelle Dialog schon offen ist.
     dialog_frames: u32,
@@ -490,6 +495,8 @@ impl ExplorerApp {
             undo_steps: Vec::new(),
             drag: None,
             drop_zones: Vec::new(),
+            shell_menu: None,
+            shell_pending: None,
             window: {
                 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
                 match cc.window_handle().map(|h| h.as_raw()) {
@@ -519,6 +526,7 @@ impl ExplorerApp {
             restarting: false,
             settings,
         };
+        app.shell_menu = app.window.and_then(|w| crate::shellmenu::ShellMenu::new(w.hwnd()));
         if app.settings.check_updates {
             app.updater.check(&cc.egui_ctx, false);
         }
@@ -989,6 +997,29 @@ impl ExplorerApp {
         }
     }
 
+    /// Fügt den Inhalt der Zwischenablage in `dest` ein.
+    fn paste_into(&mut self, dest: PathBuf) {
+        // Windows-Zwischenablage hat Vorrang, wenn sie andere Dateien enthält
+        // (z. B. aus dem Windows Explorer kopiert).
+        let sys = clipboard::get_files();
+        let internal = self.clip.as_ref().map(|c| (c.source.clone(), c.cut));
+        let (src, cut) = match (sys, internal) {
+            (Some((sys_paths, sys_cut)), Some((ClipSource::Files(p), cut))) if p == sys_paths => (ClipSource::Files(p), cut || sys_cut),
+            (Some((sys_paths, sys_cut)), Some((ClipSource::Files(_), _))) | (Some((sys_paths, sys_cut)), None) => {
+                (ClipSource::Files(sys_paths), sys_cut)
+            }
+            (_, Some((src, cut))) => (src, cut),
+            (None, None) => {
+                self.toast("Zwischenablage ist leer.");
+                return;
+            }
+        };
+        if cut {
+            self.clip = None;
+        }
+        self.paste_source(src, cut, dest);
+    }
+
     fn do_action(&mut self, pane: usize, action: Action) {
         let other = self.other(pane);
         match action {
@@ -1059,25 +1090,7 @@ impl ExplorerApp {
                     self.toast("Hier kann nicht eingefügt werden.");
                     return;
                 };
-                // Windows-Zwischenablage hat Vorrang, wenn sie andere Dateien enthält
-                // (z. B. aus dem Windows Explorer kopiert).
-                let sys = clipboard::get_files();
-                let internal = self.clip.as_ref().map(|c| (c.source.clone(), c.cut));
-                let (src, cut) = match (sys, internal) {
-                    (Some((sys_paths, sys_cut)), Some((ClipSource::Files(p), cut))) if p == sys_paths => (ClipSource::Files(p), cut || sys_cut),
-                    (Some((sys_paths, sys_cut)), Some((ClipSource::Files(_), _))) | (Some((sys_paths, sys_cut)), None) => {
-                        (ClipSource::Files(sys_paths), sys_cut)
-                    }
-                    (_, Some((src, cut))) => (src, cut),
-                    (None, None) => {
-                        self.toast("Zwischenablage ist leer.");
-                        return;
-                    }
-                };
-                if cut {
-                    self.clip = None;
-                }
-                self.paste_source(src, cut, dest);
+                self.paste_into(dest);
             }
             Action::CopyToOther | Action::MoveToOther => {
                 let mv = matches!(action, Action::MoveToOther);
@@ -1208,6 +1221,7 @@ impl ExplorerApp {
                 }
             }
             Action::Undo => self.undo(),
+            Action::ShellMenu(background) => self.open_shell_menu(pane, background),
             Action::StartDrag => self.drag = self.clip_source(pane).map(|source| Drag { source, ole: None }),
             Action::Back => self.go_back(pane),
             Action::Forward => self.go_forward(pane),
@@ -1254,7 +1268,7 @@ impl ExplorerApp {
     // -----------------------------------------------------------------------
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
-        if self.dialog.is_some() || self.jobs.iter().any(|j| matches!(j.phase(), Phase::AwaitConflict(_))) || self.drag.is_some() {
+        if self.dialog.is_some() || self.jobs.iter().any(|j| matches!(j.phase(), Phase::AwaitConflict(_))) || self.drag.is_some() || self.shell_pending.is_some() {
             return;
         }
         let text_focus = ctx.memory(|m| m.focused().is_some());
@@ -1446,6 +1460,16 @@ fn load_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     Some(ctx.load_texture("ferrofiles_logo", img, opts))
 }
 
+/// War Umschalt beim Rechtsklick gedrückt? Zählt der Zustand am Klick selbst,
+/// denn am Ende des Bildes kann die Taste schon wieder losgelassen sein.
+fn shift_click(ctx: &egui::Context) -> bool {
+    ctx.input(|i| {
+        i.events.iter().any(|e| {
+            matches!(e, egui::Event::PointerButton { button: egui::PointerButton::Secondary, pressed: false, modifiers, .. } if modifiers.shift)
+        })
+    })
+}
+
 fn show_properties(path: &Path) {
     use windows::Win32::UI::Shell::{SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW, ShellExecuteExW};
     use windows::core::{HSTRING, PCWSTR, w};
@@ -1556,6 +1580,7 @@ impl eframe::App for ExplorerApp {
             });
 
         self.drag_tick(&ctx);
+        self.shell_menu_tick();
         self.dialogs_ui(&ctx);
         self.sync_usage_deletions();
         self.update_tick(&ctx);
@@ -1572,6 +1597,51 @@ impl eframe::App for ExplorerApp {
 }
 
 impl ExplorerApp {
+    /// Öffnet das klassische Windows-Kontextmenü an der Maus.
+    fn open_shell_menu(&mut self, pane: usize, background: bool) {
+        use crate::shellmenu::Target;
+        let tab = self.panes[pane].tab();
+        let (target, own) = match &tab.loc {
+            Location::Zip { .. } => return,
+            Location::Dir(d) if background => (Target::Background(d.clone()), vec![]),
+            loc => {
+                let sel = tab.selected_entries();
+                if background || sel.is_empty() {
+                    return;
+                }
+                // Was FerroFiles selbst kann, läuft über FerroFiles: mit
+                // Rückgängig, Fortschritt und schnellem Kopieren.
+                let mut own = if matches!(loc, Location::Dir(_)) { vec!["cut", "copy", "delete"] } else { vec![] };
+                if sel.len() == 1 && sel[0].is_dir {
+                    own.extend(["open", "paste"]);
+                }
+                (Target::Items(sel.iter().map(|e| e.path.clone()).collect()), own)
+            }
+        };
+        let Some(menu) = self.shell_menu.filter(|_| self.shell_pending.is_none()) else { return };
+        let pending = menu.open(target.clone(), own, self.ctx.clone());
+        self.shell_pending = Some((pane, target, pending));
+    }
+
+    fn shell_menu_tick(&mut self) {
+        use crate::shellmenu::{Outcome, Target};
+        let Some(out) = self.shell_pending.as_ref().and_then(|(_, _, p)| p.take()) else { return };
+        let Some((pane, target, _)) = self.shell_pending.take() else { return };
+        match out {
+            Outcome::Dismissed => {}
+            Outcome::Done => self.refresh_visible(),
+            Outcome::Failed(e) => self.toast(format!("Windows-Menü: {e}")),
+            Outcome::Verb(v) => match (v.as_str(), target) {
+                ("cut", _) => self.do_action(pane, Action::Cut),
+                ("copy", _) => self.do_action(pane, Action::Copy),
+                ("paste", Target::Items(p)) => self.paste_into(p[0].clone()),
+                ("delete", _) => self.do_action(pane, Action::Delete(false)),
+                ("open", Target::Items(p)) => self.navigate(pane, Location::Dir(p[0].clone())),
+                _ => {}
+            },
+        }
+    }
+
     fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let dropped: Vec<PathBuf> =
             ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
@@ -2512,8 +2582,14 @@ impl ExplorerApp {
                     if resp.double_clicked() {
                         double = Some(r);
                     }
+                    // Umschalt+Rechtsklick öffnet direkt das Windows-Menü.
+                    let direct = resp.secondary_clicked() && !in_zip && shift_click(&resp.ctx);
                     if resp.secondary_clicked() {
                         ctx_row = Some(r);
+                    }
+                    if direct {
+                        actions.push(Action::ShellMenu(false));
+                        return;
                     }
                     let e_path = e.path.clone();
                     let e_is_dir = e.is_dir;
@@ -2610,13 +2686,24 @@ impl ExplorerApp {
                             actions.push(Action::Properties(e_path.clone()));
                             ui.close();
                         }
+                        if !in_zip {
+                            ui.separator();
+                            if ui.button("Windows-Menü …\tUmschalt+Rechtsklick").on_hover_text("7-Zip, Senden an, Virenscanner und andere Programme").clicked() {
+                                actions.push(Action::ShellMenu(false));
+                                ui.close();
+                            }
+                        }
                     });
                 });
             });
 
         // Leerer Bereich: Kontextmenü für den Ordner selbst.
         if let Some(dir) = tab.loc.fs_dir().map(Path::to_path_buf) {
-            bg.context_menu(|ui| {
+            let direct = bg.secondary_clicked() && shift_click(&ui_ctx);
+            if direct {
+                actions.push(Action::ShellMenu(true));
+            }
+            let menu = |ui: &mut egui::Ui| {
                 if let Some(l) = &undo_label {
                     let short = if l.chars().count() > 50 { format!("{}…", l.chars().take(49).collect::<String>()) } else { l.clone() };
                     if ui.button(format!("{short}\tStrg+Z")).clicked() {
@@ -2658,7 +2745,15 @@ impl ExplorerApp {
                     actions.push(Action::Properties(dir.clone()));
                     ui.close();
                 }
-            });
+                ui.separator();
+                if ui.button("Windows-Menü …\tUmschalt+Rechtsklick").on_hover_text("Neu, Eigenschaften und Einträge anderer Programme").clicked() {
+                    actions.push(Action::ShellMenu(true));
+                    ui.close();
+                }
+            };
+            if !direct {
+                bg.context_menu(menu);
+            }
         }
         if bg.clicked() && clicked.is_none() {
             tab.selected.iter_mut().for_each(|s| *s = false);

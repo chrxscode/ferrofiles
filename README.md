@@ -51,6 +51,8 @@ ersten Start automatisch übernommen.
   Aus anderen Programmen wird kopiert (Umschalt verschiebt). ZIP-Inhalte lassen sich nur innerhalb von FerroFiles ziehen
 * **Rückgängig** (Strg+Z, bis zu 50 Schritte je Sitzung): Umbenennen, Verschieben, Kopieren, Entpacken, Papierkorb, neuer Ordner.
   Überschreibt nie etwas; seitdem geänderte Kopien bleiben erhalten. Ersetzte und endgültig gelöschte Dateien kommen nicht zurück
+* **Windows-Kontextmenü** (Umschalt+Rechtsklick oder „Windows-Menü …“): 7-Zip, Senden an, Virenscanner und andere Programme.
+  Ausschneiden, Kopieren, Löschen und Einfügen daraus übernimmt FerroFiles, damit Strg+Z funktioniert
 * Papierkorb oder endgültig löschen, Umbenennen, Neuer Ordner, Eigenschaften-Dialog, „Öffnen mit"
 * Automatisches Aktualisieren bei Änderungen im Ordner
 * Seitenleiste mit Schnellzugriff, angehefteten Ordnern und Laufwerken samt Füllstand

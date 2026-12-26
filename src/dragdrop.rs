@@ -88,6 +88,10 @@ impl Window {
         }
     }
 
+    pub fn hwnd(&self) -> HWND {
+        self.hwnd
+    }
+
     /// Mausposition in Pixeln relativ zum Fensterinhalt, `None` außerhalb
     /// (auch, wenn ein anderes Fenster darüber liegt).
     pub fn cursor(&self) -> Option<(f32, f32)> {
@@ -161,7 +165,8 @@ unsafe extern "system" fn helper_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
     LRESULT(0)
 }
 
-struct Pidls(Vec<*const ITEMIDLIST>);
+/// Interne Windows-Kennungen von Dateien, werden beim Verwerfen freigegeben.
+pub struct Pidls(pub Vec<*const ITEMIDLIST>);
 impl Drop for Pidls {
     fn drop(&mut self) {
         for p in &self.0 {
@@ -170,14 +175,19 @@ impl Drop for Pidls {
     }
 }
 
-/// Dasselbe Datenobjekt, das auch der Explorer beim Ziehen anbietet.
-fn data_object(paths: &[PathBuf]) -> windows::core::Result<IDataObject> {
+pub fn pidls(paths: &[PathBuf]) -> windows::core::Result<Pidls> {
     let mut ids = Pidls(Vec::with_capacity(paths.len()));
     for p in paths {
         let mut id: *mut ITEMIDLIST = std::ptr::null_mut();
         unsafe { SHParseDisplayName(&HSTRING::from(p.as_os_str()), None, &mut id, 0, None)? };
         ids.0.push(id);
     }
+    Ok(ids)
+}
+
+/// Dasselbe Datenobjekt, das auch der Explorer beim Ziehen anbietet.
+fn data_object(paths: &[PathBuf]) -> windows::core::Result<IDataObject> {
+    let ids = pidls(paths)?;
     unsafe { SHCreateShellItemArrayFromIDLists(&ids.0)?.BindToHandler(None, &BHID_DataObject) }
 }
 

@@ -13,6 +13,7 @@ mod icons;
 mod notes;
 mod search;
 mod settings;
+mod shellmenu;
 mod theme;
 mod undo;
 mod update;
