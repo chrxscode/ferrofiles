@@ -11,6 +11,7 @@ mod elevate;
 mod fsutil;
 mod icons;
 mod notes;
+mod preview;
 mod search;
 mod settings;
 mod shellmenu;

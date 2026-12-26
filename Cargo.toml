@@ -1,6 +1,6 @@
 [package]
 name = "ferrofiles"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 description = "FerroFiles – schneller Dateimanager für Windows und Windows Server"
 license = "MIT"
@@ -38,6 +38,9 @@ windows = { version = "0.101.0", features = [
     "Win32_System_SystemServices",
     "Win32_UI_Shell_Common",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_System_WinRT",
+    "Data_Pdf",
+    "Storage_Streams",
 ] }
 windows-core = "0.101.0"
 raw-window-handle = "0.6.2"

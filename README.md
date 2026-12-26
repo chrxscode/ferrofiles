@@ -53,6 +53,8 @@ ersten Start automatisch übernommen.
   Überschreibt nie etwas; seitdem geänderte Kopien bleiben erhalten. Ersetzte und endgültig gelöschte Dateien kommen nicht zurück
 * **Windows-Kontextmenü** (Umschalt+Rechtsklick oder „Windows-Menü …“): 7-Zip, Senden an, Virenscanner und andere Programme.
   Ausschneiden, Kopieren, Löschen und Einfügen daraus übernimmt FerroFiles, damit Strg+Z funktioniert
+* **Dateivorschau** (🖼 Vorschau oder Alt+P): Texte, PDFs zum Blättern, Bilder und alles, wofür Windows eine Miniatur kennt.
+  Lädt im Hintergrund; Dateien, die nur in der Cloud liegen, werden dafür nicht heruntergeladen
 * Papierkorb oder endgültig löschen, Umbenennen, Neuer Ordner, Eigenschaften-Dialog, „Öffnen mit"
 * Automatisches Aktualisieren bei Änderungen im Ordner
 * Seitenleiste mit Schnellzugriff, angehefteten Ordnern und Laufwerken samt Füllstand
@@ -101,6 +103,7 @@ nicht (Windows-Sicherheit).
 | F7, Strg+Umschalt+N | Neuer Ordner |
 | Entf / Umschalt+Entf | Papierkorb / endgültig löschen |
 | Alt+← / → / ↑, Rücktaste | Zurück / Vor / Übergeordneter Ordner |
+| Alt+P | Dateivorschau ein / aus |
 | Buchstaben tippen | Zum passenden Eintrag springen |
 
 ## Bauen

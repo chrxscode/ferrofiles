@@ -409,6 +409,16 @@ enum Action {
     ShellMenu(bool),
 }
 
+/// Zuletzt benutzte Spaltenbreiten einer Dateiliste.
+#[derive(Default)]
+struct ColumnWidths {
+    avail: f32,
+    /// Suchergebnisse, Laufwerke
+    mode: (bool, bool),
+    /// Ordner, Größe, Typ, Geändert
+    widths: [f32; 4],
+}
+
 pub struct ExplorerApp {
     settings: Settings,
     panes: [Pane; 2],
@@ -446,6 +456,8 @@ pub struct ExplorerApp {
     ctx: egui::Context,
     pane_rects: [egui::Rect; 2],
     icons: crate::icons::IconCache,
+    preview: crate::preview::Previewer,
+    columns: [ColumnWidths; 2],
     logo: Option<egui::TextureHandle>,
     updater: crate::update::Updater,
     /// Update-Dialog für die gefundene Version schon gezeigt?
@@ -520,6 +532,8 @@ impl ExplorerApp {
             ctx,
             pane_rects: [egui::Rect::NOTHING; 2],
             icons: Default::default(),
+            preview: Default::default(),
+            columns: Default::default(),
             logo: load_logo(&cc.egui_ctx),
             updater: Default::default(),
             update_prompted: false,
@@ -1282,6 +1296,8 @@ impl ExplorerApp {
         }
         let mut actions: Vec<Action> = Vec::new();
         let mut focus_filter = false;
+        // Vor input_mut abfragen: darin wäre der egui-Kontext gesperrt.
+        let preview_text = self.settings.preview_visible && self.preview.has_text_selection(ctx);
 
         ctx.input_mut(|i| {
             let m = i.modifiers;
@@ -1312,6 +1328,9 @@ impl ExplorerApp {
             }
             if i.consume_key(egui::Modifiers::ALT, Key::ArrowUp) {
                 actions.push(Action::Up);
+            }
+            if i.consume_key(egui::Modifiers::ALT, Key::P) {
+                self.settings.preview_visible = !self.settings.preview_visible;
             }
             if i.consume_key(egui::Modifiers::COMMAND, Key::R) {
                 actions.push(Action::Refresh);
@@ -1393,6 +1412,7 @@ impl ExplorerApp {
             }
             for ev in &i.events {
                 match ev {
+                    egui::Event::Copy if preview_text => {}
                     egui::Event::Copy => actions.push(Action::Copy),
                     egui::Event::Cut => actions.push(Action::Cut),
                     egui::Event::Paste(_) => actions.push(Action::Paste),
@@ -1560,13 +1580,17 @@ impl eframe::App for ExplorerApp {
         if self.settings.sidebar_visible {
             self.sidebar_ui(ui);
         }
+        if self.settings.preview_visible {
+            self.preview_ui(ui);
+        }
 
         egui::CentralPanel::default_margins()
             .frame(egui::Frame::new().fill(ui.visuals().panel_fill).inner_margin(4.0))
             .show(ui, |ui| {
                 if self.settings.dual_pane {
                     let half = (ui.available_width() / 2.0).max(200.0);
-                    egui::Panel::left("left_pane")
+                    // Eigene Breite je nachdem, ob die Vorschau Platz braucht.
+                    egui::Panel::left(if self.settings.preview_visible { "left_pane_preview" } else { "left_pane" })
                         .resizable(true)
                         .default_size(half)
                         .min_size(240.0)
@@ -1988,6 +2012,13 @@ impl ExplorerApp {
                         self.settings.sidebar_visible = !self.settings.sidebar_visible;
                     }
                     if ui
+                        .selectable_label(self.settings.preview_visible, "🖼 Vorschau")
+                        .on_hover_text("Bilder, Texte, PDFs und Videos rechts anzeigen (Alt+P)")
+                        .clicked()
+                    {
+                        self.settings.preview_visible = !self.settings.preview_visible;
+                    }
+                    if ui
                         .selectable_label(self.settings.show_hidden, "👁 Versteckte")
                         .on_hover_text("Versteckte und Systemdateien anzeigen")
                         .clicked()
@@ -2032,6 +2063,29 @@ impl ExplorerApp {
                     });
                 });
             });
+    }
+
+    fn preview_ui(&mut self, ui: &mut egui::Ui) {
+        use crate::preview::Item;
+        let tab = self.panes[self.active].tab();
+        let in_zip = matches!(tab.loc, Location::Zip { .. });
+        let sel = if self.usage[self.active].is_some() { vec![] } else { tab.selected_entries() };
+        let item = match sel.as_slice() {
+            [] => Item::Nothing,
+            [e] => Item::One(e, in_zip),
+            many => Item::Many(many.len(), many.iter().map(|e| e.size).sum()),
+        };
+        let preview = &mut self.preview;
+        // Den Dateilisten immer genug Platz lassen.
+        let lists = if self.settings.dual_pane { 500.0 } else { 280.0 };
+        let max = (ui.available_width() - lists).max(120.0);
+        egui::Panel::right("preview")
+            .resizable(true)
+            .default_size(340.0)
+            .min_size(max.min(180.0))
+            .max_size(max)
+            .frame(egui::Frame::new().fill(ui.visuals().faint_bg_color).inner_margin(egui::Margin::symmetric(8, 8)))
+            .show(ui, |ui| preview.ui(ui, item));
     }
 
     fn sidebar_ui(&mut self, ui: &mut egui::Ui) {
@@ -2400,6 +2454,25 @@ impl ExplorerApp {
 
         let ui_ctx_owned = ui.ctx().clone();
         let ui_ctx = &ui_ctx_owned;
+
+        // Die Tabelle merkt sich ihre Breiten fest. Ändert sich der Platz, neu
+        // aufteilen: „Name“ füllt den Rest, von Hand gezogene Breiten bleiben.
+        let avail = ui.available_width();
+        let extra = if is_search { 200.0 } else if is_drives { 80.0 } else { 0.0 };
+        let show_type = avail >= 500.0 + extra;
+        let show_date = avail >= 370.0 + extra;
+        let mode = (is_search, is_drives);
+        let cols = &mut self.columns[pane];
+        let relayout = (cols.avail - avail).abs() > 1.0 || cols.mode != mode;
+        let defaults = [260.0, if is_drives { 170.0 } else { 90.0 }, 130.0, 130.0];
+        let shown = [is_search, true, show_type, show_date];
+        if cols.avail == 0.0 || cols.mode != mode || cols.widths.iter().zip(shown).filter(|(_, s)| *s).map(|(w, _)| w + 12.0).sum::<f32>() > avail - 120.0 {
+            cols.widths = defaults;
+        }
+        cols.avail = avail;
+        cols.mode = mode;
+        let widths = cols.widths;
+        let mut widths_seen: Vec<f32> = Vec::new();
         let mut builder = TableBuilder::new(ui)
             .id_salt(("table", pane))
             .striped(true)
@@ -2407,14 +2480,20 @@ impl ExplorerApp {
             .sense(Sense::click_and_drag())
             .auto_shrink(false)
             .cell_layout(Layout::left_to_right(Align::Center))
-            .column(Column::remainder().at_least(180.0).clip(true));
+            .column(Column::remainder().at_least(100.0).clip(true));
         if is_search {
-            builder = builder.column(Column::initial(260.0).at_least(80.0).clip(true));
+            builder = builder.column(Column::initial(widths[0]).at_least(80.0).clip(true));
         }
-        builder = builder
-            .column(Column::initial(if is_drives { 170.0 } else { 90.0 }).at_least(60.0))
-            .column(Column::initial(130.0).at_least(60.0).clip(true))
-            .column(Column::initial(130.0).at_least(80.0));
+        builder = builder.column(Column::initial(widths[1]).at_least(60.0));
+        if show_type {
+            builder = builder.column(Column::initial(widths[2]).at_least(60.0).clip(true));
+        }
+        if show_date {
+            builder = builder.column(Column::initial(widths[3]).at_least(80.0));
+        }
+        if relayout {
+            builder.reset();
+        }
         if let Some(r) = scroll_to {
             builder = builder.scroll_to_row(r, None);
         }
@@ -2442,18 +2521,23 @@ impl ExplorerApp {
                         header_click = Some(SortKey::Size);
                     }
                 });
-                h.col(|ui| {
-                    if ui.add(egui::Button::new(RichText::new(format!("Typ{}", arrow(SortKey::Type, cur_sort, cur_asc))).strong()).frame_when_inactive(false)).clicked() {
-                        header_click = Some(SortKey::Type);
-                    }
-                });
-                h.col(|ui| {
-                    if ui.add(egui::Button::new(RichText::new(format!("Geändert{}", arrow(SortKey::Modified, cur_sort, cur_asc))).strong()).frame_when_inactive(false)).clicked() {
-                        header_click = Some(SortKey::Modified);
-                    }
-                });
+                if show_type {
+                    h.col(|ui| {
+                        if ui.add(egui::Button::new(RichText::new(format!("Typ{}", arrow(SortKey::Type, cur_sort, cur_asc))).strong()).frame_when_inactive(false)).clicked() {
+                            header_click = Some(SortKey::Type);
+                        }
+                    });
+                }
+                if show_date {
+                    h.col(|ui| {
+                        if ui.add(egui::Button::new(RichText::new(format!("Geändert{}", arrow(SortKey::Modified, cur_sort, cur_asc))).strong()).frame_when_inactive(false)).clicked() {
+                            header_click = Some(SortKey::Modified);
+                        }
+                    });
+                }
             })
             .body(|body| {
+                widths_seen = body.widths().to_vec();
                 body.rows(row_h, tab.view.len(), |mut row| {
                     let r = row.index();
                     let i = tab.view[r];
@@ -2544,30 +2628,34 @@ impl ExplorerApp {
                             });
                         }
                     });
-                    row.col(|ui| {
-                        tint(ui);
-                        use crate::compare::CmpState as S;
-                        match cmp {
-                            Some(S::DirDiffers) => {
-                                let text = cmp_deep.map(|d| d.describe(pane)).unwrap_or_else(|| S::DirDiffers.label().into());
-                                ui.add(egui::Label::new(RichText::new(&text).color(cmp_color.unwrap_or_default())).selectable(false).truncate())
-                                    .on_hover_text(text);
+                    if show_type {
+                        row.col(|ui| {
+                            tint(ui);
+                            use crate::compare::CmpState as S;
+                            match cmp {
+                                Some(S::DirDiffers) => {
+                                    let text = cmp_deep.map(|d| d.describe(pane)).unwrap_or_else(|| S::DirDiffers.label().into());
+                                    ui.add(egui::Label::new(RichText::new(&text).color(cmp_color.unwrap_or_default())).selectable(false).truncate())
+                                        .on_hover_text(text);
+                                }
+                                Some(c @ (S::DirBoth | S::DirSame)) => {
+                                    ui.add(egui::Label::new(RichText::new(c.label()).weak().italics()).selectable(false).truncate());
+                                }
+                                Some(c) if c.color(dark).is_some() => {
+                                    ui.add(egui::Label::new(RichText::new(c.label()).color(cmp_color.unwrap_or_default())).selectable(false).truncate());
+                                }
+                                _ => {
+                                    ui.add(egui::Label::new(RichText::new(&e.type_str).weak()).selectable(false).truncate());
+                                }
                             }
-                            Some(c @ (S::DirBoth | S::DirSame)) => {
-                                ui.add(egui::Label::new(RichText::new(c.label()).weak().italics()).selectable(false).truncate());
-                            }
-                            Some(c) if c.color(dark).is_some() => {
-                                ui.add(egui::Label::new(RichText::new(c.label()).color(cmp_color.unwrap_or_default())).selectable(false).truncate());
-                            }
-                            _ => {
-                                ui.add(egui::Label::new(RichText::new(&e.type_str).weak()).selectable(false).truncate());
-                            }
-                        }
-                    });
-                    row.col(|ui| {
-                        tint(ui);
-                        ui.add(egui::Label::new(RichText::new(&e.modified_str).weak()).selectable(false));
-                    });
+                        });
+                    }
+                    if show_date {
+                        row.col(|ui| {
+                            tint(ui);
+                            ui.add(egui::Label::new(RichText::new(&e.modified_str).weak()).selectable(false));
+                        });
+                    }
 
                     let resp = row.response();
                     if e.is_dir && !in_zip {
@@ -2759,6 +2847,13 @@ impl ExplorerApp {
             tab.selected.iter_mut().for_each(|s| *s = false);
         }
 
+        // Breiten merken (die erste ist „Name“ und ergibt sich aus dem Rest).
+        let mut seen = widths_seen.into_iter().skip(1);
+        for (w, s) in self.columns[pane].widths.iter_mut().zip(shown) {
+            if s && let Some(v) = seen.next() {
+                *w = v;
+            }
+        }
         if let Some(k) = header_click {
             if tab.sort == k {
                 tab.asc = !tab.asc;
@@ -3120,7 +3215,7 @@ impl ExplorerApp {
                     ui.checkbox(&mut self.settings.ask_admin, "Beim Start ohne Adminrechte nachfragen");
                     ui.add_space(6.0);
                     ui.label(RichText::new("Tastenkürzel").strong());
-                    ui.label("Strg+T/W Tab öffnen/schließen · Strg+L Adresse · Strg+F Filter\nF2 Umbenennen · F7 Neuer Ordner · Entf Papierkorb · Strg+Z Rückgängig\nF5/F6 Kopieren/Verschieben in andere Spalte · Tab Spalte wechseln\nAlt+Pfeiltasten Navigieren · Rücktaste Übergeordneter Ordner");
+                    ui.label("Strg+T/W Tab öffnen/schließen · Strg+L Adresse · Strg+F Filter\nF2 Umbenennen · F7 Neuer Ordner · Entf Papierkorb · Strg+Z Rückgängig\nF5/F6 Kopieren/Verschieben in andere Spalte · Tab Spalte wechseln\nAlt+Pfeiltasten Navigieren · Rücktaste Übergeordneter Ordner · Alt+P Vorschau");
                     ui.add_space(8.0);
                     if ui.button("Schließen").clicked() {
                         close = true;

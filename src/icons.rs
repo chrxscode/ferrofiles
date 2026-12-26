@@ -106,7 +106,7 @@ fn shell_icon(path: &str, attrs: FILE_FLAGS_AND_ATTRIBUTES, use_attrs: bool) -> 
     img
 }
 
-unsafe fn bitmap_bits(hbm: HBITMAP, w: i32, h: i32) -> Option<Vec<u8>> {
+pub unsafe fn bitmap_bits(hbm: HBITMAP, w: i32, h: i32) -> Option<Vec<u8>> {
     unsafe {
         let dc = CreateCompatibleDC(None);
         let mut bmi = BITMAPINFO {
