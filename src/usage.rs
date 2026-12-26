@@ -1086,7 +1086,7 @@ impl UsageView {
         );
         if !cleanup::is_admin() && self.suggestions.iter().any(|s| s.admin) {
             ui.label(
-                RichText::new("🛡 Mit „Admin“ markierte Vorschläge brauchen Administratorrechte – Ferrox dazu als Administrator starten.")
+                RichText::new("🛡 Mit „Admin“ markierte Vorschläge brauchen Administratorrechte – FerroFiles dazu als Administrator starten.")
                     .small()
                     .color(yellow),
             );
@@ -1432,7 +1432,7 @@ mod tests {
 
     #[test]
     fn scan_and_remove() {
-        let base = std::env::temp_dir().join(format!("ferrox_usage_test_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("ferrofiles_usage_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("gross").join("tief")).unwrap();
         std::fs::create_dir_all(base.join("klein")).unwrap();

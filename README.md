@@ -1,6 +1,6 @@
-<img src="assets/ferrox.png" width="96" alt="Ferrox-Logo">
+<img src="assets/ferrofiles.png" width="96" alt="FerroFiles-Logo">
 
-# Ferrox
+# FerroFiles
 
 Schneller Dateimanager für Windows, geschrieben in Rust (egui/wgpu).
 
@@ -12,18 +12,18 @@ Schneller Dateimanager für Windows, geschrieben in Rust (egui/wgpu).
 
 ## Portable-Version
 
-`Ferrox-portable-<version>.zip` entpacken und `Ferrox.exe` starten.
+`FerroFiles-portable-<version>.zip` entpacken und `FerroFiles.exe` starten.
 Liegt `portable.txt` neben der EXE, landen alle Einstellungen im Ordner `data`
 daneben (z. B. auf einem USB-Stick). Ohne diese Datei nutzt das Programm
-`%APPDATA%\Ferrox`. Einstellungen der Vorgängerversion „CBS Explorer“ werden beim
+`%APPDATA%\FerroFiles`. Einstellungen der Vorgängerversionen „Ferrox“ und „CBS Explorer“ werden beim
 ersten Start automatisch übernommen.
 
 ## Start-Optionen
 
 | Option | Wirkung |
 |---|---|
-| `Ferrox.exe D:\Daten` | Startet direkt in einem Ordner |
-| `Ferrox.exe D:\Quelle \\server\ziel --compare` | Zwei Ordner nebeneinander öffnen und sofort vergleichen |
+| `FerroFiles.exe D:\Daten` | Startet direkt in einem Ordner |
+| `FerroFiles.exe D:\Quelle \\server\ziel --compare` | Zwei Ordner nebeneinander öffnen und sofort vergleichen |
 | `--software` | Erzwingt den CPU-Renderer (WARP), z. B. bei Grafikfehlern per RDP |
 | `WGPU_BACKEND=vulkan` | Anderes Grafik-Backend wählen (Standard: DX12) |
 
@@ -63,18 +63,18 @@ ersten Start automatisch übernommen.
 
 ## Updates
 
-Ferrox sucht beim Start im Hintergrund nach einer neuen Version (GitHub-Releases von
-[chrxscode/ferrox](https://github.com/chrxscode/ferrox/releases)); von Hand über **ℹ → Nach Updates suchen**.
-Gibt es eine, zeigt Ferrox die Neuerungen und fragt nach. Erst nach Bestätigung wird die neue `Ferrox.exe`
-geladen, auf Größe und SHA-256-Prüfsumme geprüft, gegen die laufende EXE getauscht und Ferrox neu gestartet –
-Einstellungen und Tabs bleiben erhalten. Liegt Ferrox in einem Ordner ohne Schreibrechte (z. B. Programme),
+FerroFiles sucht beim Start im Hintergrund nach einer neuen Version (GitHub-Releases von
+[chrxscode/ferrofiles](https://github.com/chrxscode/ferrofiles/releases)); von Hand über **ℹ → Nach Updates suchen**.
+Gibt es eine, zeigt FerroFiles die Neuerungen und fragt nach. Erst nach Bestätigung wird die neue `FerroFiles.exe`
+geladen, auf Größe und SHA-256-Prüfsumme geprüft, gegen die laufende EXE getauscht und FerroFiles neu gestartet –
+Einstellungen und Tabs bleiben erhalten. Liegt FerroFiles in einem Ordner ohne Schreibrechte (z. B. Programme),
 das Update einmal mit „Als Administrator ausführen“ starten. Abschalten: ℹ oder ⚙ → „Beim Start suchen“.
 
 ## Administratorrechte
 
-Startet Ferrox ohne Adminrechte, fragt es, ob es sich als Administrator neu starten soll (UAC-Abfrage) –
+Startet FerroFiles ohne Adminrechte, fragt es, ob es sich als Administrator neu starten soll (UAC-Abfrage) –
 sonst klappen z. B. Änderungen in Systemordnern oder das Bereinigen von Windows-Update-Resten nicht.
-„Nicht mehr fragen“ schaltet die Frage ab; über ℹ lässt sie sich wieder einschalten oder Ferrox jederzeit
+„Nicht mehr fragen“ schaltet die Frage ab; über ℹ lässt sie sich wieder einschalten oder FerroFiles jederzeit
 als Administrator neu starten. Als Administrator funktioniert Ziehen & Ablegen aus dem normalen Explorer
 nicht (Windows-Sicherheit).
 
@@ -98,14 +98,14 @@ nicht (Windows-Sicherheit).
 ## Bauen
 
 ```powershell
-cargo build --release              # target\release\Ferrox.exe
-.\build-portable.ps1                # dist\Ferrox-portable-<version>.zip
+cargo build --release              # target\release\FerroFiles.exe
+.\build-portable.ps1                # dist\FerroFiles-portable-<version>.zip
 cargo test --release                # Tests inkl. Kopier-Engine
-python scripts\make_icon.py         # Icon neu erzeugen (assets\ferrox.ico/.png, braucht Pillow)
+python scripts\make_icon.py         # Icon neu erzeugen (assets\ferrofiles.ico/.png, braucht Pillow)
 ```
 
 ### Neue Version veröffentlichen
 
 1. Version in `Cargo.toml` erhöhen und committen.
 2. `.\release.ps1 -Notes "Was ist neu"` – baut, pusht, setzt das Tag `v<version>` und lädt
-   `Ferrox.exe` (für den Updater) und das Portable-ZIP als GitHub-Release hoch.
+   `FerroFiles.exe` (für den Updater) und das Portable-ZIP als GitHub-Release hoch.

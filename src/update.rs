@@ -1,9 +1,9 @@
 //! Update-Dienst: fragt die neueste Version bei GitHub-Releases ab, lädt die
-//! neue `Ferrox.exe`, prüft sie und tauscht sie gegen die laufende EXE aus.
+//! neue `FerroFiles.exe`, prüft sie und tauscht sie gegen die laufende EXE aus.
 //!
 //! Windows erlaubt, eine laufende EXE umzubenennen (nicht aber, sie zu
-//! überschreiben). Daher: neue Datei als `Ferrox.exe.new` herunterladen,
-//! laufende EXE in `Ferrox.exe.old` umbenennen, neue an ihre Stelle setzen,
+//! überschreiben). Daher: neue Datei als `FerroFiles.exe.new` herunterladen,
+//! laufende EXE in `FerroFiles.exe.old` umbenennen, neue an ihre Stelle setzen,
 //! neu starten. Die `.old` wird beim nächsten Start entfernt.
 
 use sha2::{Digest, Sha256};
@@ -13,17 +13,17 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// Wurde Ferrox gerade durch ein Update neu gestartet?
+/// Wurde FerroFiles gerade durch ein Update neu gestartet?
 pub static JUST_UPDATED: AtomicBool = AtomicBool::new(false);
 
 /// GitHub-Repository, aus dessen Releases Updates kommen.
-pub const REPO: &str = "chrxscode/ferrox";
+pub const REPO: &str = "chrxscode/ferrofiles";
 const MAX_EXE: u64 = 200 * 1024 * 1024;
 
 pub fn current_version() -> String {
     // Nur zum Testen in Debug-Builds: andere Version vortäuschen.
     if cfg!(debug_assertions) {
-        if let Ok(v) = std::env::var("FERROX_FAKE_VERSION") {
+        if let Ok(v) = std::env::var("FERROFILES_FAKE_VERSION") {
             return v;
         }
     }
@@ -32,7 +32,7 @@ pub fn current_version() -> String {
 
 fn api_url() -> String {
     if cfg!(debug_assertions) {
-        if let Ok(u) = std::env::var("FERROX_UPDATE_URL") {
+        if let Ok(u) = std::env::var("FERROFILES_UPDATE_URL") {
             return u;
         }
     }
@@ -153,7 +153,7 @@ fn agent() -> ureq::Agent {
         .tls_config(tls)
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_body(Some(Duration::from_secs(60)))
-        .user_agent(format!("Ferrox/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("FerroFiles/{}", env!("CARGO_PKG_VERSION")))
         .build()
         .into()
 }
@@ -180,9 +180,9 @@ fn parse_release(json: &str) -> Result<Release, String> {
     let name_of = |a: &serde_json::Value| a["name"].as_str().unwrap_or("").to_lowercase();
     let asset = assets
         .iter()
-        .find(|a| name_of(a) == "ferrox.exe")
+        .find(|a| name_of(a) == "ferrofiles.exe")
         .or_else(|| assets.iter().find(|a| name_of(a).ends_with(".exe")))
-        .ok_or_else(|| format!("Version {version} enthält keine Ferrox.exe"))?;
+        .ok_or_else(|| format!("Version {version} enthält keine FerroFiles.exe"))?;
     Ok(Release {
         notes: v["body"].as_str().unwrap_or("").trim().to_string(),
         page: v["html_url"].as_str().map(str::to_string).unwrap_or_else(releases_page),
@@ -221,7 +221,7 @@ fn download_and_replace(rel: &Release, done: &AtomicU64, total: &AtomicU64, ctx:
     let no_rights = |e: std::io::Error| {
         if e.kind() == std::io::ErrorKind::PermissionDenied {
             format!(
-                "Keine Schreibrechte in {}.\nFerrox einmal als Administrator starten und das Update dort ausführen.",
+                "Keine Schreibrechte in {}.\nFerroFiles einmal als Administrator starten und das Update dort ausführen.",
                 exe.parent().map(|p| p.display().to_string()).unwrap_or_default()
             )
         } else {
@@ -358,11 +358,11 @@ mod tests {
     #[test]
     fn parses_github_release() {
         let json = r#"{"tag_name":"v0.3.1","html_url":"https://github.com/x/y/releases/tag/v0.3.1","body":"Neu: A\r\n",
-            "assets":[{"name":"Ferrox-portable-0.3.1.zip","size":5,"browser_download_url":"https://e/zip"},
-                      {"name":"Ferrox.exe","size":1234,"digest":"sha256:ABCDEF","browser_download_url":"https://e/Ferrox.exe"}]}"#;
+            "assets":[{"name":"FerroFiles-portable-0.3.1.zip","size":5,"browser_download_url":"https://e/zip"},
+                      {"name":"FerroFiles.exe","size":1234,"digest":"sha256:ABCDEF","browser_download_url":"https://e/FerroFiles.exe"}]}"#;
         let r = parse_release(json).unwrap();
         assert_eq!(r.version, "0.3.1");
-        assert_eq!(r.asset_url, "https://e/Ferrox.exe");
+        assert_eq!(r.asset_url, "https://e/FerroFiles.exe");
         assert_eq!(r.asset_size, 1234);
         assert_eq!(r.sha256.as_deref(), Some("abcdef"));
         assert_eq!(r.notes, "Neu: A");

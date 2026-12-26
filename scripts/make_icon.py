@@ -1,4 +1,4 @@
-"""Erzeugt das Ferrox-Icon (assets/ferrox.ico + assets/ferrox.png).
+"""Erzeugt das FerroFiles-Icon (assets/ferrofiles.ico + assets/ferrofiles.png).
 
 Motiv: dunkle, abgerundete Kachel, darauf ein Ordner in Rost-Orange mit
 einem hellen Blitz (= schnell). Gezeichnet in 1024 px und herunterskaliert,
@@ -110,9 +110,9 @@ def main():
     for size in (256, 128, 64, 48, 40, 32, 24, 20, 16):
         src = big if size >= 48 else small
         frames[size] = src.resize((size, size), Image.LANCZOS)
-    frames[256].save(OUT / "ferrox.png")
-    big.resize((512, 512), Image.LANCZOS).save(OUT / "ferrox-512.png")
-    frames[256].save(OUT / "ferrox.ico", sizes=[(s, s) for s in frames], append_images=[frames[s] for s in frames if s != 256])
+    frames[256].save(OUT / "ferrofiles.png")
+    big.resize((512, 512), Image.LANCZOS).save(OUT / "ferrofiles-512.png")
+    frames[256].save(OUT / "ferrofiles.ico", sizes=[(s, s) for s in frames], append_images=[frames[s] for s in frames if s != 256])
     print("ok:", OUT)
 
 

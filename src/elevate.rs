@@ -1,15 +1,15 @@
-//! Administratorrechte: prüfen und Ferrox mit erhöhten Rechten neu starten.
+//! Administratorrechte: prüfen und FerroFiles mit erhöhten Rechten neu starten.
 
 use windows::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, w};
 
-/// Läuft Ferrox mit erhöhten Rechten (bzw. als Administrator ohne UAC)?
+/// Läuft FerroFiles mit erhöhten Rechten (bzw. als Administrator ohne UAC)?
 pub fn is_admin() -> bool {
     unsafe { IsUserAnAdmin().as_bool() }
 }
 
-/// Startet Ferrox über die UAC-Abfrage als Administrator. Der neue Prozess
+/// Startet FerroFiles über die UAC-Abfrage als Administrator. Der neue Prozess
 /// wartet, bis dieser beendet ist und seine Einstellungen gespeichert hat.
 /// `Err` auch dann, wenn der Nutzer die UAC-Abfrage abbricht.
 pub fn restart_as_admin() -> Result<(), String> {

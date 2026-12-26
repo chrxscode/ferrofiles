@@ -35,7 +35,7 @@ fn main() {
         update::JUST_UPDATED.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     let force_software = args.iter().any(|a| a == "--software")
-        || std::env::var("FERROX_SOFTWARE_RENDER").is_ok();
+        || std::env::var("FERROFILES_SOFTWARE_RENDER").is_ok();
     let start_path: Vec<std::path::PathBuf> = args
         .iter()
         .skip(1)
@@ -74,7 +74,7 @@ fn main() {
         }
     }
     message_box(&format!(
-        "Ferrox konnte die Oberfläche nicht starten.\n\n{last_err}\n\n\
+        "FerroFiles konnte die Oberfläche nicht starten.\n\n{last_err}\n\n\
          Unterstützt werden Windows 10/11 und Windows Server 2016 oder neuer mit Desktopdarstellung.\n\
          Log: {}",
         log_path().display()
@@ -102,9 +102,9 @@ fn run(backends: wgpu::Backends, force_software: bool, start_path: Vec<std::path
 
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Ferrox")
+            .with_title("FerroFiles")
             .with_icon(std::sync::Arc::new(
-                eframe::icon_data::from_png_bytes(include_bytes!("../assets/ferrox.png")).unwrap_or_default(),
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/ferrofiles.png")).unwrap_or_default(),
             ))
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([640.0, 400.0])
@@ -128,15 +128,16 @@ fn run(backends: wgpu::Backends, force_software: bool, start_path: Vec<std::path
     )
 }
 
-/// Name für Fenster, Einstellungsordner (%APPDATA%\Ferrox) usw.
-pub const APP_ID: &str = "Ferrox";
+/// Name für Fenster, Einstellungsordner (%APPDATA%\FerroFiles) usw.
+pub const APP_ID: &str = "FerroFiles";
 
-/// Einstellungen der Vorgängerversion („CBS Explorer“) einmalig übernehmen.
+/// Einstellungen der Vorgängerversionen („Ferrox“, davor „CBS Explorer“) einmalig übernehmen.
 fn migrate_old_settings() {
-    let (Some(old), Some(new)) = (eframe::storage_dir("CBS Explorer"), eframe::storage_dir(APP_ID)) else { return };
-    if new.exists() || !old.is_dir() {
+    let Some(new) = eframe::storage_dir(APP_ID) else { return };
+    if new.exists() {
         return;
     }
+    let Some(old) = ["Ferrox", "CBS Explorer"].into_iter().filter_map(eframe::storage_dir).find(|d| d.is_dir()) else { return };
     if std::fs::create_dir_all(&new).is_err() {
         return;
     }
@@ -155,7 +156,7 @@ fn log_path() -> std::path::PathBuf {
     settings::portable_data_dir()
         .filter(|d| std::fs::create_dir_all(d).is_ok())
         .unwrap_or_else(std::env::temp_dir)
-        .join("Ferrox.log")
+        .join("FerroFiles.log")
 }
 
 pub fn log(msg: &str) {
@@ -175,7 +176,7 @@ fn message_box(text: &str) {
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
     use windows::core::{HSTRING, w};
     unsafe {
-        MessageBoxW(None, &HSTRING::from(text), w!("Ferrox"), MB_OK | MB_ICONERROR);
+        MessageBoxW(None, &HSTRING::from(text), w!("FerroFiles"), MB_OK | MB_ICONERROR);
     }
 }
 

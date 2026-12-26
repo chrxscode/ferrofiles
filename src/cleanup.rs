@@ -666,7 +666,7 @@ mod tests {
     #[test]
     fn suggestions_and_duplicates() {
         // Nicht unter %TEMP% (= AppData), sonst greifen die Ausschlussregeln für Programmordner.
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(format!("ferrox_cleanup_test_{}", std::process::id()));
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(format!("ferrofiles_cleanup_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let mk = |rel: &str, bytes: usize, fill: u8| {
             let p = base.join(rel);

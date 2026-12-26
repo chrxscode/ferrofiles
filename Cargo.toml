@@ -1,13 +1,13 @@
 [package]
-name = "ferrox"
-version = "0.2.0"
+name = "ferrofiles"
+version = "0.3.0"
 edition = "2024"
-description = "Ferrox – schneller Dateimanager für Windows und Windows Server"
+description = "FerroFiles – schneller Dateimanager für Windows und Windows Server"
 license = "MIT"
 build = "build.rs"
 
 [[bin]]
-name = "Ferrox"
+name = "FerroFiles"
 path = "src/main.rs"
 
 [dependencies]

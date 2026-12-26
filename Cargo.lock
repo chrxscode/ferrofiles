@@ -894,8 +894,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferrox"
-version = "0.2.0"
+name = "ferrofiles"
+version = "0.3.0"
 dependencies = [
  "crossbeam-channel",
  "dirs",
