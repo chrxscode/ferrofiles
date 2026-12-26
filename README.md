@@ -45,7 +45,10 @@ ersten Start automatisch übernommen.
 * Breadcrumb-Adresszeile (Klick daneben = Pfad eintippen, `%USERPROFILE%` usw. wird aufgelöst)
 * Sortierbare Detailansicht mit natürlicher Sortierung, Sofort-Filter, rekursive Suche (`*`/`?`)
 * ZIP-Archive wie Ordner öffnen, Dateien daraus öffnen, kopieren und entpacken
-* Kopieren/Einfügen kompatibel mit dem Windows Explorer (Zwischenablage), Drag & Drop hinein
+* Kopieren/Einfügen kompatibel mit dem Windows Explorer (Zwischenablage)
+* **Ziehen & Ablegen** zwischen Spalten, auf Ordner, Tabs, Adresszeile und Seitenleiste sowie von und zu anderen Programmen.
+  Gleiches Laufwerk verschiebt, anderes kopiert; Strg erzwingt Kopieren, Umschalt Verschieben, Esc bricht ab.
+  Aus anderen Programmen wird kopiert (Umschalt verschiebt). ZIP-Inhalte lassen sich nur innerhalb von FerroFiles ziehen
 * **Rückgängig** (Strg+Z, bis zu 50 Schritte je Sitzung): Umbenennen, Verschieben, Kopieren, Entpacken, Papierkorb, neuer Ordner.
   Überschreibt nie etwas; seitdem geänderte Kopien bleiben erhalten. Ersetzte und endgültig gelöschte Dateien kommen nicht zurück
 * Papierkorb oder endgültig löschen, Umbenennen, Neuer Ordner, Eigenschaften-Dialog, „Öffnen mit"

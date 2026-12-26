@@ -227,7 +227,7 @@ pub fn spawn_copy(job: Arc<Job>, params: CopyParams) {
         .expect("Thread starten");
 }
 
-fn same_volume(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_volume(a: &Path, b: &Path) -> bool {
     fn root(p: &Path) -> String {
         match p.components().next() {
             Some(std::path::Component::Prefix(pr)) => pr.as_os_str().to_string_lossy().to_lowercase(),

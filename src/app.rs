@@ -353,6 +353,13 @@ enum ClipSource {
     Zip { archive: PathBuf, base: String, items: Vec<String> },
 }
 
+/// Laufendes Ziehen aus der Dateiliste.
+struct Drag {
+    source: ClipSource,
+    /// Gesetzt, solange Windows das Ziehen außerhalb des Fensters führt.
+    ole: Option<crate::dragdrop::OleDrag>,
+}
+
 struct Clip {
     source: ClipSource,
     cut: bool,
@@ -397,6 +404,7 @@ enum Action {
     OpenWith(PathBuf),
     AnalyzeUsage(PathBuf),
     Undo,
+    StartDrag,
 }
 
 pub struct ExplorerApp {
@@ -413,6 +421,10 @@ pub struct ExplorerApp {
     /// Verlauf für Strg+Z, letzter Schritt am Ende.
     undo_steps: Vec<crate::undo::Step>,
     clip: Option<Clip>,
+    drag: Option<Drag>,
+    /// Ablageziele des aktuellen Bildes; spätere liegen über früheren.
+    drop_zones: Vec<(egui::Rect, PathBuf)>,
+    window: Option<crate::dragdrop::Window>,
     dialog: Option<Dialog>,
     /// Wie viele Bilder der aktuelle Dialog schon offen ist.
     dialog_frames: u32,
@@ -476,6 +488,15 @@ impl ExplorerApp {
             job_speed: HashMap::new(),
             jobs_finished_seen: HashSet::new(),
             undo_steps: Vec::new(),
+            drag: None,
+            drop_zones: Vec::new(),
+            window: {
+                use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                match cc.window_handle().map(|h| h.as_raw()) {
+                    Ok(RawWindowHandle::Win32(h)) => crate::dragdrop::Window::new(h.hwnd.get()),
+                    _ => None,
+                }
+            },
             clip: None,
             dialog: None,
             dialog_frames: 0,
@@ -1187,6 +1208,7 @@ impl ExplorerApp {
                 }
             }
             Action::Undo => self.undo(),
+            Action::StartDrag => self.drag = self.clip_source(pane).map(|source| Drag { source, ole: None }),
             Action::Back => self.go_back(pane),
             Action::Forward => self.go_forward(pane),
             Action::Up => {
@@ -1232,7 +1254,7 @@ impl ExplorerApp {
     // -----------------------------------------------------------------------
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
-        if self.dialog.is_some() || self.jobs.iter().any(|j| matches!(j.phase(), Phase::AwaitConflict(_))) {
+        if self.dialog.is_some() || self.jobs.iter().any(|j| matches!(j.phase(), Phase::AwaitConflict(_))) || self.drag.is_some() {
             return;
         }
         let text_focus = ctx.memory(|m| m.focused().is_some());
@@ -1504,6 +1526,7 @@ impl eframe::App for ExplorerApp {
         self.sync_watcher();
         self.handle_keys(&ctx);
         self.handle_dropped_files(&ctx);
+        self.drop_zones.clear();
 
         self.update_compare();
         self.toolbar_ui(ui);
@@ -1532,6 +1555,7 @@ impl eframe::App for ExplorerApp {
                 }
             });
 
+        self.drag_tick(&ctx);
         self.dialogs_ui(&ctx);
         self.sync_usage_deletions();
         self.update_tick(&ctx);
@@ -1549,27 +1573,113 @@ impl eframe::App for ExplorerApp {
 
 impl ExplorerApp {
     fn handle_dropped_files(&mut self, ctx: &egui::Context) {
-        let (dropped, pos): (Vec<PathBuf>, Option<egui::Pos2>) = ctx.input(|i| {
-            (
-                i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect(),
-                i.pointer.hover_pos(),
-            )
-        });
+        let dropped: Vec<PathBuf> =
+            ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         if dropped.is_empty() {
             return;
         }
-        let pane = match pos {
-            Some(p) if self.settings.dual_pane && self.pane_rects[1].contains(p) => 1,
-            Some(p) if self.pane_rects[0].contains(p) => 0,
-            _ => self.active,
-        };
-        match self.panes[pane].tab().loc.fs_dir().map(Path::to_path_buf) {
-            Some(dest) => {
-                let mv = ctx.input(|i| i.modifiers.shift);
-                self.start_copy(dropped, dest, mv);
-            }
+        match self.drop_zone(ctx) {
+            // Aus anderen Programmen: kopieren, mit Umschalt verschieben.
+            Some((_, dest)) => self.start_copy(dropped, dest, crate::dragdrop::modifiers().1),
             None => self.toast("Hier kann nichts abgelegt werden."),
         }
+    }
+
+    /// Mausposition direkt von Windows: Beim Ziehen aus anderen Programmen
+    /// meldet das Fenster keine Mausbewegungen.
+    fn cursor_pos(&self, ctx: &egui::Context) -> Option<egui::Pos2> {
+        let (x, y) = self.window?.cursor()?;
+        let s = ctx.pixels_per_point();
+        Some(egui::pos2(x / s, y / s))
+    }
+
+    /// Ordner unter der Maus, auf den sich ablegen lässt.
+    fn drop_zone(&self, ctx: &egui::Context) -> Option<(egui::Rect, PathBuf)> {
+        if self.dialog.is_some() || self.jobs.iter().any(|j| matches!(j.phase(), Phase::AwaitConflict(_))) {
+            return None;
+        }
+        let pos = self.cursor_pos(ctx)?;
+        self.drop_zones.iter().rev().find(|(r, _)| r.contains(pos)).cloned()
+    }
+
+    /// Führt ein laufendes Ziehen fort: Ziel hervorheben, ablegen oder an
+    /// Windows übergeben.
+    fn drag_tick(&mut self, ctx: &egui::Context) {
+        use crate::dragdrop::{self as dd, decide, modifiers, primary_down};
+        let external = ctx.input(|i| i.raw.hovered_files.len());
+        if let Some(d) = &mut self.drag {
+            match d.ole.as_ref().map(|o| o.state()) {
+                Some(dd::RUNNING) => return,
+                Some(dd::FINISHED) => {
+                    self.drag = None;
+                    return;
+                }
+                _ => d.ole = None,
+            }
+        } else if external == 0 {
+            return;
+        }
+        ctx.request_repaint_after(Duration::from_millis(16));
+        let pos = self.cursor_pos(ctx);
+        let zone = self.drop_zone(ctx);
+        let (ctrl, shift) = modifiers();
+
+        // (Verb, Anzahl) für das Schildchen an der Maus; Verb fehlt = geht nicht.
+        let (verb, n) = match self.drag.as_ref().map(|d| d.source.clone()) {
+            None => (zone.is_some().then_some(if shift { "Verschieben" } else { "Kopieren" }), external),
+            Some(source) => {
+                if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                    self.drag = None;
+                    return;
+                }
+                let (n, mv) = match &source {
+                    ClipSource::Files(p) => (p.len(), zone.as_ref().and_then(|(_, d)| decide(p, d, ctrl, shift))),
+                    ClipSource::Zip { items, .. } => (items.len(), zone.as_ref().map(|_| false)),
+                };
+                if !primary_down() {
+                    self.drag = None;
+                    if let (Some(mv), Some((_, dest))) = (mv, zone) {
+                        self.paste_source(source, mv, dest);
+                    }
+                    return;
+                }
+                if pos.is_none() {
+                    // Fenster verlassen: ab hier führt Windows. ZIP-Inhalte gibt
+                    // es nicht als Dateien, die bleiben innerhalb von FerroFiles.
+                    if let (ClipSource::Files(paths), Some(w), Some(d)) = (source, self.window, &mut self.drag) {
+                        d.ole = Some(w.start_ole(paths, ctx.clone()));
+                    }
+                    return;
+                }
+                let verb = match (&source, mv) {
+                    (_, None) => None,
+                    (ClipSource::Zip { .. }, _) => Some("Entpacken"),
+                    (_, Some(true)) => Some("Verschieben"),
+                    (_, Some(false)) => Some("Kopieren"),
+                };
+                (verb, n)
+            }
+        };
+        let Some(pos) = pos else { return };
+        let what = if n == 1 { "1 Element".to_string() } else { format!("{n} Elemente") };
+        let accent = if ctx.global_style().visuals.dark_mode { theme::ACCENT } else { theme::ACCENT_LIGHT };
+        let text = match (verb, &zone) {
+            (Some(v), Some((rect, dest))) => {
+                let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop_target")));
+                p.rect(rect.shrink(1.0), 4.0, accent.gamma_multiply(0.15), egui::Stroke::new(2.0, accent), egui::StrokeKind::Inside);
+                let name = dest.file_name().map_or_else(|| dest.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
+                format!("{v} nach „{name}“ ({what})")
+            }
+            _ => what,
+        };
+        ctx.set_cursor_icon(if verb.is_some() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::NoDrop });
+        egui::Area::new(egui::Id::unique("drag_label"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(pos + egui::vec2(16.0, 18.0))
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| ui.add(egui::Label::new(text).extend()));
+            });
     }
 
     /// Vergleicht die aktiven Tabs beider Spalten neu, wenn sich etwas geändert hat.
@@ -1862,6 +1972,7 @@ impl ExplorerApp {
         let mut unpin: Option<PathBuf> = None;
         let mut new_tab: Option<Location> = None;
         let mut analyze: Option<PathBuf> = None;
+        let mut zones: Vec<(egui::Rect, PathBuf)> = Vec::new();
         egui::Panel::left("sidebar")
             .resizable(true)
             .default_size(220.0)
@@ -1879,6 +1990,9 @@ impl ExplorerApp {
                                 .frame_when_inactive(false)
                                 .min_size(egui::vec2(ui.available_width(), 26.0)),
                         );
+                        if let Some(d) = drop_dir(&loc) {
+                            zones.push((r.rect.intersect(ui.clip_rect()), d));
+                        }
                         if r.clicked() {
                             nav = Some(loc.clone());
                         }
@@ -1929,7 +2043,7 @@ impl ExplorerApp {
                             let fill = if used > 0.9 { Color32::from_rgb(0xD9, 0x48, 0x48) } else if dark { theme::ACCENT } else { theme::ACCENT_LIGHT };
                             ui.horizontal(|ui| {
                                 ui.add_space(30.0);
-                                ui.add(egui::ProgressBar::new(used).desired_height(4.0).desired_width(ui.available_width() - 4.0).fill(fill));
+                                ui.add(egui::ProgressBar::new(used).desired_height(4.0).desired_width((ui.available_width() - 4.0).max(0.0)).fill(fill));
                             });
                             ui.horizontal(|ui| {
                                 ui.add_space(26.0);
@@ -1939,6 +2053,7 @@ impl ExplorerApp {
                     }
                 });
             });
+        self.drop_zones.extend(zones);
         if let Some(l) = nav {
             self.navigate(self.active, l);
         }
@@ -2006,12 +2121,13 @@ impl ExplorerApp {
         let is_active = self.active == pane;
         let dual = self.settings.dual_pane;
         let mut actions: Vec<Action> = Vec::new();
+        let mut zones: Vec<(egui::Rect, PathBuf)> = Vec::new();
 
         // --- Tab-Leiste ---
         ui.horizontal(|ui| {
             let mut close: Option<usize> = None;
             let mut activate: Option<usize> = None;
-            egui::ScrollArea::horizontal().id_salt(("tabs", pane)).max_width(ui.available_width() - 30.0).show(ui, |ui| {
+            egui::ScrollArea::horizontal().id_salt(("tabs", pane)).max_width((ui.available_width() - 30.0).max(0.0)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let n = self.panes[pane].tabs.len();
                     for (i, t) in self.panes[pane].tabs.iter().enumerate() {
@@ -2024,6 +2140,9 @@ impl ExplorerApp {
                             Location::Dir(_) => self.icons.folder(ui.ctx()),
                         };
                         let r = ui.add(icon_button(sel, tex.as_ref(), "🗀", &title).min_size(egui::vec2(60.0, 26.0)));
+                        if let Some(d) = drop_dir(&t.loc) {
+                            zones.push((r.rect.intersect(ui.clip_rect()), d));
+                        }
                         if r.clicked() {
                             activate = Some(i);
                         }
@@ -2067,8 +2186,9 @@ impl ExplorerApp {
                 actions.push(Action::Refresh);
             }
 
-            let filter_w = 220.0f32.min(ui.available_width() * 0.35);
-            let addr_w = ui.available_width() - filter_w - 12.0;
+            let filter_w = 220.0f32.min(ui.available_width() * 0.35).max(0.0);
+            // Bei sehr schmalen Fenstern nie negativ werden.
+            let addr_w = (ui.available_width() - filter_w - 12.0).max(10.0);
             let tab = self.panes[pane].tab_mut();
             // Adresszeile: Breadcrumbs, Klick in den freien Bereich → Texteingabe.
             if let Some(edit) = &mut tab.address_edit {
@@ -2102,7 +2222,11 @@ impl ExplorerApp {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 0.0;
                                 for (label, loc) in breadcrumbs(&tab.loc) {
-                                    if ui.add(egui::Button::new(label).frame_when_inactive(false)).clicked() {
+                                    let r = ui.add(egui::Button::new(label).frame_when_inactive(false));
+                                    if let Some(d) = drop_dir(&loc) {
+                                        zones.push((r.rect.intersect(ui.clip_rect()), d));
+                                    }
+                                    if r.clicked() {
                                         actions.push(Action::Navigate(loc));
                                     }
                                     ui.label(RichText::new(" › ").weak());
@@ -2148,10 +2272,16 @@ impl ExplorerApp {
             .corner_radius(8)
             .inner_margin(egui::Margin::symmetric(4, 2))
             .show(ui, |ui| {
-                ui.set_min_size(ui.available_size());
+                ui.set_min_size(ui.available_size().max(egui::Vec2::ZERO));
+                // Freie Fläche = aktueller Ordner; bei Suchtreffern wäre das mehrdeutig.
+                let tab = self.panes[pane].tab();
+                if let Some(d) = drop_dir(&tab.loc).filter(|_| tab.search.is_none()) {
+                    self.drop_zones.push((ui.max_rect(), d));
+                }
                 self.table_ui(ui, pane, &mut actions);
             });
 
+        self.drop_zones.extend(zones);
         for a in actions {
             self.active = pane;
             self.do_action(pane, a);
@@ -2191,6 +2321,8 @@ impl ExplorerApp {
         let mut double: Option<usize> = None;
         let mut ctx_row: Option<usize> = None;
         let mut rename_done: Option<bool> = None;
+        let mut drag_row: Option<usize> = None;
+        let mut zones: Vec<(egui::Rect, PathBuf)> = Vec::new();
 
         // Hintergrund-Klickfläche VOR der Tabelle anlegen: in egui liegt das zuletzt
         // angelegte Element oben. Sonst würde sie alle Klicks auf Zeilen abfangen.
@@ -2202,7 +2334,7 @@ impl ExplorerApp {
             .id_salt(("table", pane))
             .striped(true)
             .resizable(true)
-            .sense(Sense::click())
+            .sense(Sense::click_and_drag())
             .auto_shrink(false)
             .cell_layout(Layout::left_to_right(Align::Center))
             .column(Column::remainder().at_least(180.0).clip(true));
@@ -2368,6 +2500,12 @@ impl ExplorerApp {
                     });
 
                     let resp = row.response();
+                    if e.is_dir && !in_zip {
+                        zones.push((resp.interact_rect, e.path.clone()));
+                    }
+                    if resp.drag_started_by(egui::PointerButton::Primary) && !is_drives && tab.rename.is_none() {
+                        drag_row = Some(r);
+                    }
                     if resp.clicked() {
                         clicked = Some((r, crate::usage::click_modifiers(&resp.ctx)));
                     }
@@ -2551,6 +2689,14 @@ impl ExplorerApp {
         if let Some(r) = double {
             actions.push(Action::OpenEntry(r));
         }
+        if let Some(r) = drag_row {
+            // Nicht markierte Zeile gezogen: nur diese ziehen.
+            if !tab.selected[tab.view[r]] {
+                tab.set_cursor(r, false, false);
+            }
+            actions.push(Action::StartDrag);
+        }
+        self.drop_zones.extend(zones);
         match rename_done {
             Some(true) => actions.push(Action::CommitRename),
             Some(false) => tab.rename = None,
@@ -3128,6 +3274,12 @@ impl ExplorerApp {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
     }
+}
+
+/// Ordner, in den beim Ablegen auf `loc` kopiert wird. Ein Server ohne
+/// Freigabe (`\\server`) nimmt keine Dateien an.
+fn drop_dir(loc: &Location) -> Option<PathBuf> {
+    loc.fs_dir().filter(|d| fsutil::unc_server(d).is_none()).map(Path::to_path_buf)
 }
 
 fn breadcrumbs(loc: &Location) -> Vec<(String, Location)> {

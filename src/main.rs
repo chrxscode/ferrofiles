@@ -6,6 +6,7 @@ mod cleanup;
 mod clipboard;
 mod compare;
 mod copy;
+mod dragdrop;
 mod elevate;
 mod fsutil;
 mod icons;

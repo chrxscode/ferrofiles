@@ -895,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "ferrofiles"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "crossbeam-channel",
  "dirs",
@@ -905,12 +905,14 @@ dependencies = [
  "jiff",
  "notify",
  "open",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "sha2",
  "trash",
  "ureq",
  "windows 0.101.0",
+ "windows-core 0.101.0",
  "winresource",
  "xxhash-rust",
  "zip",
