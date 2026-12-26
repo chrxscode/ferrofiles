@@ -46,6 +46,8 @@ ersten Start automatisch übernommen.
 * Sortierbare Detailansicht mit natürlicher Sortierung, Sofort-Filter, rekursive Suche (`*`/`?`)
 * ZIP-Archive wie Ordner öffnen, Dateien daraus öffnen, kopieren und entpacken
 * Kopieren/Einfügen kompatibel mit dem Windows Explorer (Zwischenablage), Drag & Drop hinein
+* **Rückgängig** (Strg+Z, bis zu 50 Schritte je Sitzung): Umbenennen, Verschieben, Kopieren, Entpacken, Papierkorb, neuer Ordner.
+  Überschreibt nie etwas; seitdem geänderte Kopien bleiben erhalten. Ersetzte und endgültig gelöschte Dateien kommen nicht zurück
 * Papierkorb oder endgültig löschen, Umbenennen, Neuer Ordner, Eigenschaften-Dialog, „Öffnen mit"
 * Automatisches Aktualisieren bei Änderungen im Ordner
 * Seitenleiste mit Schnellzugriff, angehefteten Ordnern und Laufwerken samt Füllstand
@@ -87,6 +89,7 @@ nicht (Windows-Sicherheit).
 | Strg+L | Adresse eingeben |
 | Strg+F | Filter; Enter darin = Unterordner durchsuchen, Esc beendet |
 | Strg+C / X / V | Kopieren / Ausschneiden / Einfügen |
+| Strg+Z | Letzten Vorgang rückgängig machen |
 | F5 / F6 | In andere Spalte kopieren / verschieben (Zweispaltig), sonst F5 = Aktualisieren |
 | Tab | Spalte wechseln |
 | F2 | Umbenennen |

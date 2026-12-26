@@ -396,6 +396,7 @@ enum Action {
     ClearSearch,
     OpenWith(PathBuf),
     AnalyzeUsage(PathBuf),
+    Undo,
 }
 
 pub struct ExplorerApp {
@@ -409,6 +410,8 @@ pub struct ExplorerApp {
     jobs: Vec<Arc<Job>>,
     job_speed: HashMap<u64, (Instant, u64, f64)>,
     jobs_finished_seen: HashSet<u64>,
+    /// Verlauf für Strg+Z, letzter Schritt am Ende.
+    undo_steps: Vec<crate::undo::Step>,
     clip: Option<Clip>,
     dialog: Option<Dialog>,
     /// Wie viele Bilder der aktuelle Dialog schon offen ist.
@@ -472,6 +475,7 @@ impl ExplorerApp {
             jobs: Vec::new(),
             job_speed: HashMap::new(),
             jobs_finished_seen: HashSet::new(),
+            undo_steps: Vec::new(),
             clip: None,
             dialog: None,
             dialog_frames: 0,
@@ -905,6 +909,37 @@ impl ExplorerApp {
         self.jobs.push(job);
     }
 
+    fn push_undo(&mut self, title: String, ops: Vec<crate::undo::Op>) {
+        if ops.is_empty() {
+            return;
+        }
+        self.undo_steps.push(crate::undo::Step { title, ops });
+        if self.undo_steps.len() > crate::undo::MAX_STEPS {
+            self.undo_steps.remove(0);
+        }
+    }
+
+    fn undo_label(&self) -> Option<String> {
+        self.undo_steps.last().map(|s| format!("Rückgängig: {}", s.title))
+    }
+
+    fn undo(&mut self) {
+        if self.jobs.iter().any(|j| !j.is_finished() || !self.jobs_finished_seen.contains(&j.id)) {
+            self.toast("Es läuft noch ein Vorgang – bitte abwarten oder abbrechen.");
+            return;
+        }
+        let Some(title) = self.undo_label() else {
+            self.toast("Nichts rückgängig zu machen.");
+            return;
+        };
+        let Some(step) = self.undo_steps.pop() else { return };
+        let id = self.next_job_id();
+        let job = Job::new(id, JobKind::Undo, title.clone(), None, self.ctx.clone());
+        crate::undo::spawn_undo(Arc::clone(&job), step.ops);
+        self.jobs.push(job);
+        self.toast(title);
+    }
+
     /// Quelle für Kopieren aus dem aktiven Tab (Dateisystem oder ZIP).
     fn clip_source(&self, pane: usize) -> Option<ClipSource> {
         let tab = self.panes[pane].tab();
@@ -1064,11 +1099,16 @@ impl ExplorerApp {
                     let e = &tab.entries[i];
                     if !new_name.is_empty() && new_name != e.name {
                         let to = e.path.with_file_name(&new_name);
-                        match std::fs::rename(&e.path, &to) {
+                        let from = e.path.clone();
+                        let title = format!("Umbenennen „{}“ ➡ „{new_name}“", e.name);
+                        // Nie eine vorhandene Datei gleichen Namens ersetzen.
+                        let probe = Job::new(0, JobKind::Move, String::new(), None, self.ctx.clone());
+                        match copy::move_no_replace(&probe, &from, &to, 0) {
                             Ok(()) => {
                                 tab.keep_selection = Some((HashSet::from([new_name.clone()]), Some(new_name)));
                                 let t = self.panes[pane].active;
                                 self.load(pane, t);
+                                self.push_undo(title, vec![crate::undo::Op::Moved { from, to, size: 0 }]);
                             }
                             Err(err) => self.toast(format!("Umbenennen fehlgeschlagen: {err}")),
                         }
@@ -1146,6 +1186,7 @@ impl ExplorerApp {
                     self.start_extract(z, String::new(), items, dest);
                 }
             }
+            Action::Undo => self.undo(),
             Action::Back => self.go_back(pane),
             Action::Forward => self.go_forward(pane),
             Action::Up => {
@@ -1195,6 +1236,10 @@ impl ExplorerApp {
             return;
         }
         let text_focus = ctx.memory(|m| m.focused().is_some());
+        // Auch in der Speicheranalyse; in Textfeldern gehört Strg+Z dem Text.
+        if !text_focus && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Z)) {
+            self.undo();
+        }
         let pane = self.active;
         if self.usage[pane].is_some() {
             return;
@@ -1734,6 +1779,15 @@ impl ExplorerApp {
                             }
                         }
                     }
+                    let undo_tip = self.undo_label();
+                    if ui
+                        .add_enabled(undo_tip.is_some(), egui::Button::new("⮪"))
+                        .on_hover_text(format!("{} (Strg+Z)", undo_tip.as_deref().unwrap_or_default()))
+                        .on_disabled_hover_text("Nichts rückgängig zu machen (Strg+Z)")
+                        .clicked()
+                    {
+                        self.undo();
+                    }
                     let usage_open = self.usage[self.active].is_some();
                     if ui
                         .selectable_label(usage_open, "📊 Speicher")
@@ -2112,6 +2166,7 @@ impl ExplorerApp {
         let dual = self.settings.dual_pane;
         let pinned = self.settings.pinned.clone();
         let cmp_res = if self.compare_on { self.compare.as_ref() } else { None };
+        let undo_label = self.undo_label();
         let icons = &mut self.icons;
         let tab = self.panes[pane].tab_mut();
         let is_search = tab.search.is_some();
@@ -2424,6 +2479,14 @@ impl ExplorerApp {
         // Leerer Bereich: Kontextmenü für den Ordner selbst.
         if let Some(dir) = tab.loc.fs_dir().map(Path::to_path_buf) {
             bg.context_menu(|ui| {
+                if let Some(l) = &undo_label {
+                    let short = if l.chars().count() > 50 { format!("{}…", l.chars().take(49).collect::<String>()) } else { l.clone() };
+                    if ui.button(format!("{short}\tStrg+Z")).clicked() {
+                        actions.push(Action::Undo);
+                        ui.close();
+                    }
+                    ui.separator();
+                }
                 if ui.button("Einfügen\tStrg+V").clicked() {
                     actions.push(Action::Paste);
                     ui.close();
@@ -2504,6 +2567,22 @@ impl ExplorerApp {
             .map(|j| j.id)
             .collect();
         if !newly_done.is_empty() {
+            for id in &newly_done {
+                let Some(job) = self.jobs.iter().find(|j| j.id == *id).cloned() else { continue };
+                let ops = std::mem::take(&mut *job.undo.lock().unwrap());
+                let title = job.title.strip_prefix("Rückgängig: ").unwrap_or(&job.title).to_string();
+                if job.kind == JobKind::Undo {
+                    let errors = job.errors.lock().unwrap();
+                    if let Some(first) = errors.first() {
+                        self.toast(format!("Nur teilweise rückgängig gemacht: {first}{}", if errors.len() > 1 { " (weitere unter „Vorgänge“)" } else { "" }));
+                    } else if !job.cancelled() {
+                        // Glatt gelaufen: kein Eintrag nötig, die Meldung genügt.
+                        self.toast(format!("Rückgängig gemacht: {title}"));
+                        self.jobs.retain(|j| j.id != *id);
+                    }
+                }
+                self.push_undo(title, ops);
+            }
             self.jobs_finished_seen.extend(newly_done);
             self.refresh_visible();
         }
@@ -2569,7 +2648,7 @@ impl ExplorerApp {
                                 Phase::Cancelled => "Abgebrochen".into(),
                                 Phase::Done => {
                                     let skipped = job.skipped.load(Ordering::Relaxed);
-                                    let mut s = if matches!(job.kind, JobKind::Delete | JobKind::Recycle) {
+                                    let mut s = if matches!(job.kind, JobKind::Delete | JobKind::Recycle | JobKind::Undo) {
                                         // Beim Löschen gibt es keine übertragenen Bytes.
                                         format!("Fertig: {files_done} Element(e) in {}", fmt_duration(elapsed))
                                     } else {
@@ -2724,6 +2803,7 @@ impl ExplorerApp {
                                     let p = dir.join(&n);
                                     match std::fs::create_dir(&p) {
                                         Ok(()) => {
+                                            app.push_undo(format!("Neuer Ordner „{n}“"), vec![crate::undo::Op::CreatedDir(p)]);
                                             let t = app.panes[pane].active;
                                             app.panes[pane].tabs[t].keep_selection = Some((HashSet::from([n.clone()]), Some(n)));
                                             app.load(pane, t);
@@ -2799,7 +2879,7 @@ impl ExplorerApp {
                     ui.checkbox(&mut self.settings.ask_admin, "Beim Start ohne Adminrechte nachfragen");
                     ui.add_space(6.0);
                     ui.label(RichText::new("Tastenkürzel").strong());
-                    ui.label("Strg+T/W Tab öffnen/schließen · Strg+L Adresse · Strg+F Filter\nF2 Umbenennen · F7 Neuer Ordner · Entf Papierkorb\nF5/F6 Kopieren/Verschieben in andere Spalte · Tab Spalte wechseln\nAlt+Pfeiltasten Navigieren · Rücktaste Übergeordneter Ordner");
+                    ui.label("Strg+T/W Tab öffnen/schließen · Strg+L Adresse · Strg+F Filter\nF2 Umbenennen · F7 Neuer Ordner · Entf Papierkorb · Strg+Z Rückgängig\nF5/F6 Kopieren/Verschieben in andere Spalte · Tab Spalte wechseln\nAlt+Pfeiltasten Navigieren · Rücktaste Übergeordneter Ordner");
                     ui.add_space(8.0);
                     if ui.button("Schließen").clicked() {
                         close = true;

@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
-use crate::copy::{ConflictPolicy, Job, Phase};
+use crate::copy::{ConflictPolicy, Job, Phase, create_dirs_logged};
+use crate::undo::{Op, Stamp};
 use crate::fsutil::{Entry, type_label, unique_path};
 
 pub struct ZipItem {
@@ -148,7 +149,7 @@ pub fn spawn_extract(
         };
 
         for t in tasks.iter().filter(|t| t.3) {
-            let _ = std::fs::create_dir_all(&t.1);
+            let _ = create_dirs_logged(&job, &t.1);
         }
         let files: Vec<(usize, PathBuf, u64)> =
             tasks.into_iter().filter(|t| !t.3).map(|t| (t.0, t.1, t.2)).collect();
@@ -188,8 +189,9 @@ pub fn spawn_extract(
                             }
                         }
                         if let Some(parent) = dst.parent() {
-                            let _ = std::fs::create_dir_all(parent);
+                            let _ = create_dirs_logged(&job, parent);
                         }
+                        let replaces = dst.exists();
                         let res = (|| -> Result<(), String> {
                             let mut zf = zip.by_index(idx).map_err(|e| e.to_string())?;
                             let mut out = File::create(&dst).map_err(|e| e.to_string())?;
@@ -198,6 +200,11 @@ pub fn spawn_extract(
                         })();
                         if let Err(e) = res {
                             job.error(format!("{}: {e}", dst.display()));
+                        }
+                        if replaces {
+                            job.log(Op::Overwritten);
+                        } else if let Ok(m) = std::fs::metadata(&dst) {
+                            job.log(Op::Created { path: dst.clone(), stamp: Stamp::of(&m), origin: archive.clone(), from_archive: true });
                         }
                         job.done_bytes.fetch_add(size, Ordering::Relaxed);
                         let n = job.done_files.fetch_add(1, Ordering::Relaxed);

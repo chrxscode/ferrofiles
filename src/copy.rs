@@ -10,19 +10,21 @@
 //! * Konflikte werden einmal vorab gezählt und mit einer einzigen Rückfrage
 //!   geklärt, statt den Vorgang für jede Datei zu unterbrechen.
 
+use std::collections::HashSet;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Storage::FileSystem::{
-    COPY_FILE_NO_BUFFERING, COPYFILE_FLAGS, COPYPROGRESSROUTINE_PROGRESS, CopyFileExW,
-    LPPROGRESS_ROUTINE_CALLBACK_REASON, PROGRESS_CANCEL, PROGRESS_CONTINUE,
+    COPY_FILE_FAIL_IF_EXISTS, COPY_FILE_NO_BUFFERING, COPYFILE_FLAGS, COPYPROGRESSROUTINE_PROGRESS, CopyFileExW,
+    LPPROGRESS_ROUTINE_CALLBACK_REASON, MOVEFILE_COPY_ALLOWED, MoveFileWithProgressW, PROGRESS_CANCEL, PROGRESS_CONTINUE,
 };
 
 use crate::fsutil::{long_path, unique_path};
+use crate::undo::{Op, Stamp};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum JobKind {
@@ -31,6 +33,7 @@ pub enum JobKind {
     Delete,
     Recycle,
     Extract,
+    Undo,
 }
 
 impl JobKind {
@@ -41,6 +44,7 @@ impl JobKind {
             JobKind::Delete => "Löschen",
             JobKind::Recycle => "In Papierkorb",
             JobKind::Extract => "Entpacken",
+            JobKind::Undo => "Rückgängig",
         }
     }
 }
@@ -79,6 +83,8 @@ pub struct Job {
     pub cancel: AtomicBool,
     pub pause: AtomicBool,
     pub errors: Mutex<Vec<String>>,
+    /// Was der Auftrag getan hat – Grundlage für Rückgängig.
+    pub undo: Mutex<Vec<Op>>,
     pub decision: Mutex<Option<ConflictPolicy>>,
     pub decision_cv: Condvar,
     pub started: Instant,
@@ -103,6 +109,7 @@ impl Job {
             cancel: AtomicBool::new(false),
             pause: AtomicBool::new(false),
             errors: Mutex::new(Vec::new()),
+            undo: Mutex::new(Vec::new()),
             decision: Mutex::new(None),
             decision_cv: Condvar::new(),
             started: Instant::now(),
@@ -146,7 +153,11 @@ impl Job {
         self.errors.lock().unwrap().push(msg);
     }
 
-    fn set_current(&self, s: &str) {
+    pub fn log(&self, op: Op) {
+        self.undo.lock().unwrap().push(op);
+    }
+
+    pub fn set_current(&self, s: &str) {
         let mut c = self.current.lock().unwrap();
         c.clear();
         c.push_str(s);
@@ -192,6 +203,7 @@ struct FileTask {
     src: PathBuf,
     dst: PathBuf,
     size: u64,
+    modified: Option<SystemTime>,
     conflict: bool,
 }
 
@@ -226,7 +238,7 @@ fn same_volume(a: &Path, b: &Path) -> bool {
     !ra.is_empty() && ra == root(b)
 }
 
-fn run_copy(job: &Arc<Job>, p: CopyParams) {
+pub(crate) fn run_copy(job: &Arc<Job>, p: CopyParams) {
     // Schutz: Ordner nicht in sich selbst kopieren.
     for s in &p.sources {
         if p.dest_dir.starts_with(s) {
@@ -236,17 +248,26 @@ fn run_copy(job: &Arc<Job>, p: CopyParams) {
     }
 
     let mut sources = p.sources.clone();
+    // Ziele, die dieser Auftrag schon belegt (klein geschrieben): gleichnamige
+    // Quellen aus verschiedenen Ordnern bekommen "Name (2)", statt sich
+    // gegenseitig zu ersetzen.
+    let mut taken: HashSet<String> = HashSet::new();
 
     // 1) Verschieben auf demselben Laufwerk: nur umbenennen.
     if p.mv {
         let mut rest = Vec::new();
         for s in sources {
             let name = s.file_name().unwrap_or_default();
-            let dst = p.dest_dir.join(name);
+            let mut dst = p.dest_dir.join(name);
             if s.parent() == Some(p.dest_dir.as_path()) {
                 continue; // gleicher Ordner – nichts zu tun
             }
+            if taken.contains(&path_key(&dst)) {
+                dst = free_path(&dst, s.is_dir(), &taken);
+            }
             if same_volume(&s, &p.dest_dir) && !dst.exists() && std::fs::rename(&s, &dst).is_ok() {
+                taken.insert(path_key(&dst));
+                job.log(Op::Moved { from: s, to: dst, size: 0 });
                 job.done_files.fetch_add(1, Ordering::Relaxed);
                 job.total_files.fetch_add(1, Ordering::Relaxed);
                 continue;
@@ -267,15 +288,15 @@ fn run_copy(job: &Arc<Job>, p: CopyParams) {
         if job.cancelled() {
             return;
         }
-        if !p.mv && s.parent() == Some(p.dest_dir.as_path()) {
-            // Kopie im selben Ordner: automatisch "Name (2)".
-            let dst = unique_path(&p.dest_dir.join(s.file_name().unwrap_or_default()));
-            scan(job, s, &dst, false, &mut dirs, &mut files, &mut conflicts);
-        } else {
-            let dst = p.dest_dir.join(s.file_name().unwrap_or_default());
-            let exists = dst.exists();
-            scan(job, s, &dst, exists, &mut dirs, &mut files, &mut conflicts);
+        let mut dst = p.dest_dir.join(s.file_name().unwrap_or_default());
+        // Kopie im selben Ordner oder Name schon vergeben: automatisch "Name (2)".
+        let same_dir = !p.mv && s.parent() == Some(p.dest_dir.as_path());
+        if same_dir || taken.contains(&path_key(&dst)) {
+            dst = free_path(&dst, s.is_dir(), &taken);
         }
+        taken.insert(path_key(&dst));
+        let exists = dst.exists();
+        scan(job, s, &dst, exists, &mut dirs, &mut files, &mut conflicts);
     }
     let total: u64 = files.iter().map(|f| f.size).sum();
     job.total_bytes.store(total, Ordering::Relaxed);
@@ -297,7 +318,7 @@ fn run_copy(job: &Arc<Job>, p: CopyParams) {
 
     // 4) Zielordner anlegen.
     for (_, d) in &dirs {
-        if let Err(e) = std::fs::create_dir_all(d) {
+        if let Err(e) = create_dirs_logged(job, d) {
             job.error(format!("Ordner {}: {e}", d.display()));
         }
     }
@@ -336,7 +357,9 @@ fn run_copy(job: &Arc<Job>, p: CopyParams) {
     // 6) Beim Verschieben leere Quellordner entfernen (tiefste zuerst).
     if mv && !job.cancelled() {
         for (src, _) in dirs.iter().rev() {
-            let _ = std::fs::remove_dir(src);
+            if std::fs::remove_dir(src).is_ok() {
+                job.log(Op::RemovedDir(src.clone()));
+            }
         }
     }
 }
@@ -382,9 +405,29 @@ fn scan(
         if conflict {
             *conflicts += 1;
         }
-        files.push(FileTask { src: src.to_path_buf(), dst: dst.to_path_buf(), size: meta.len(), conflict });
+        files.push(FileTask { src: src.to_path_buf(), dst: dst.to_path_buf(), size: meta.len(), modified: meta.modified().ok(), conflict });
         job.total_files.store(files.len(), Ordering::Relaxed);
     }
+}
+
+/// Vergleichsschlüssel: Windows unterscheidet keine Groß-/Kleinschreibung.
+fn path_key(p: &Path) -> String {
+    p.to_string_lossy().to_lowercase()
+}
+
+/// Wie [`unique_path`], meidet aber auch Namen, die der Auftrag erst noch anlegt.
+fn free_path(path: &Path, is_dir: bool, taken: &HashSet<String>) -> PathBuf {
+    let free = |c: &Path| !taken.contains(&path_key(c)) && c.symlink_metadata().is_err();
+    if free(path) {
+        return path.to_path_buf();
+    }
+    let text = |s: Option<&std::ffi::OsStr>| s.unwrap_or_default().to_string_lossy().into_owned();
+    let (stem, ext) = if is_dir {
+        (text(path.file_name()), String::new())
+    } else {
+        (text(path.file_stem()), path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default())
+    };
+    (2u64..).map(|n| path.with_file_name(format!("{stem} ({n}){ext}"))).find(|c| free(c)).unwrap()
 }
 
 struct ProgressCtx<'a> {
@@ -417,6 +460,7 @@ unsafe extern "system" fn progress_cb(
 
 fn copy_one(job: &Job, t: &FileTask, policy: ConflictPolicy, large: bool, mv: bool) {
     let mut dst = t.dst.clone();
+    let replaces = t.conflict && policy != ConflictPolicy::KeepBoth;
     if t.conflict {
         match policy {
             ConflictPolicy::Skip => {
@@ -449,16 +493,27 @@ fn copy_one(job: &Job, t: &FileTask, policy: ConflictPolicy, large: bool, mv: bo
     }
 
     let mut ctx = ProgressCtx { job, last: 0 };
-    let flags = if large { COPY_FILE_NO_BUFFERING } else { COPYFILE_FLAGS(0) };
-    let res = unsafe {
-        CopyFileExW(
-            &long_path(&t.src),
-            &long_path(&dst),
-            Some(progress_cb),
-            Some(&mut ctx as *mut ProgressCtx as *const c_void),
-            None,
-            flags,
-        )
+    let mut flags = if large { COPY_FILE_NO_BUFFERING } else { COPYFILE_FLAGS(0) };
+    if !replaces {
+        flags |= COPY_FILE_FAIL_IF_EXISTS;
+    }
+    let res = loop {
+        let res = unsafe {
+            CopyFileExW(
+                &long_path(&t.src),
+                &long_path(&dst),
+                Some(progress_cb),
+                Some(&mut ctx as *mut ProgressCtx as *const c_void),
+                None,
+                flags,
+            )
+        };
+        // Ziel ist seit der Prüfung entstanden (anderer Thread oder anderes
+        // Programm): nächsten freien Namen nehmen statt zu ersetzen.
+        match &res {
+            Err(e) if !replaces && matches!(e.code().0 as u32 & 0xFFFF, 80 | 183) && dst.exists() => dst = unique_path(&dst),
+            _ => break res,
+        }
     };
     // Restbytes verbuchen (leere Dateien, Fehler), damit der Fortschritt stimmt.
     let rest = t.size.saturating_sub(ctx.last.max(0) as u64);
@@ -466,11 +521,26 @@ fn copy_one(job: &Job, t: &FileTask, policy: ConflictPolicy, large: bool, mv: bo
     job.done_files.fetch_add(1, Ordering::Relaxed);
     match res {
         Ok(()) => {
+            let mut moved = false;
             if mv {
-                if let Err(e) = std::fs::remove_file(&t.src) {
-                    job.error(format!("Quelle nicht entfernt {}: {e}", t.src.display()));
+                match std::fs::remove_file(&t.src) {
+                    Ok(()) => moved = true,
+                    Err(e) => job.error(format!("Quelle nicht entfernt {}: {e}", t.src.display())),
                 }
             }
+            let from = t.src.clone();
+            job.log(match (moved, replaces) {
+                (true, false) => Op::Moved { from, to: dst, size: t.size },
+                (true, true) => Op::MovedOver { from, to: dst },
+                // CopyFileExW übernimmt die Änderungszeit der Quelle.
+                (false, false) => Op::Created {
+                    path: dst,
+                    stamp: Stamp { size: t.size, modified: t.modified },
+                    origin: from,
+                    from_archive: false,
+                },
+                (false, true) => Op::Overwritten,
+            });
         }
         Err(e) => {
             if !job.cancelled() {
@@ -479,6 +549,46 @@ fn copy_one(job: &Job, t: &FileTask, policy: ConflictPolicy, large: bool, mv: bo
             // CopyFileExW räumt eine abgebrochene Zieldatei selbst auf.
         }
     }
+}
+
+/// Legt fehlende Ordner an und protokolliert genau die neuen.
+pub fn create_dirs_logged(job: &Job, dir: &Path) -> std::io::Result<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    if let Some(p) = dir.parent() {
+        create_dirs_logged(job, p)?;
+    }
+    match std::fs::create_dir(dir) {
+        Ok(()) => {
+            job.log(Op::CreatedDir(dir.to_path_buf()));
+            Ok(())
+        }
+        // Ein anderer Thread war schneller.
+        Err(_) if dir.is_dir() => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Verschiebt oder benennt um, ohne je etwas zu überschreiben. Dateien auch
+/// über Laufwerke hinweg (dann mit Fortschritt).
+pub fn move_no_replace(job: &Job, from: &Path, to: &Path, size: u64) -> Result<(), String> {
+    let mut ctx = ProgressCtx { job, last: 0 };
+    let res = unsafe {
+        MoveFileWithProgressW(
+            &long_path(from),
+            &long_path(to),
+            Some(progress_cb),
+            Some(&mut ctx as *mut ProgressCtx as *const c_void),
+            MOVEFILE_COPY_ALLOWED,
+        )
+    };
+    job.done_bytes.fetch_add(size.saturating_sub(ctx.last.max(0) as u64), Ordering::Relaxed);
+    res.map_err(|e| match e.code().0 as u32 & 0xFFFF {
+        80 | 183 => format!("„{}“ gibt es dort schon.", to.file_name().unwrap_or_default().to_string_lossy()),
+        2 | 3 => "nicht mehr vorhanden.".to_string(),
+        _ => e.message(),
+    })
 }
 
 fn clear_readonly(p: &Path) {
@@ -495,29 +605,41 @@ fn clear_readonly(p: &Path) {
 /// Löschen: Papierkorb (rückgängig machbar) oder endgültig.
 pub fn spawn_delete(job: Arc<Job>, paths: Vec<PathBuf>, permanent: bool) {
     std::thread::spawn(move || {
-        job.total_files.store(paths.len(), Ordering::Relaxed);
-        job.set_phase(Phase::Running);
-        if permanent {
-            for p in &paths {
-                if job.cancelled() {
-                    break;
-                }
-                job.set_current(&p.to_string_lossy());
-                let r = if p.is_dir() && !p.is_symlink() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
-                if let Err(e) = r {
-                    job.error(format!("{}: {e}", p.display()));
-                }
-                job.done_files.fetch_add(1, Ordering::Relaxed);
-            }
-        } else {
-            job.set_current(&format!("{} Elemente", paths.len()));
-            if let Err(e) = trash::delete_all(&paths) {
-                job.error(format!("Papierkorb: {e}"));
-            }
-            job.done_files.store(paths.len(), Ordering::Relaxed);
-        }
+        run_delete(&job, &paths, permanent);
         job.finish();
     });
+}
+
+pub(crate) fn run_delete(job: &Job, paths: &[PathBuf], permanent: bool) {
+    job.total_files.store(paths.len(), Ordering::Relaxed);
+    job.set_phase(Phase::Running);
+    if permanent {
+        for p in paths {
+            if job.cancelled() {
+                break;
+            }
+            job.set_current(&p.to_string_lossy());
+            let r = if p.is_dir() && !p.is_symlink() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
+            if let Err(e) = r {
+                job.error(format!("{}: {e}", p.display()));
+            }
+            job.done_files.fetch_add(1, Ordering::Relaxed);
+        }
+    } else {
+        job.set_current(&format!("{} Elemente", paths.len()));
+        let real: Vec<PathBuf> = paths.iter().map(|p| crate::undo::real_path(p)).collect();
+        let start = crate::undo::unix_now();
+        if let Err(e) = trash::delete_all(paths) {
+            job.error(format!("Papierkorb: {e}"));
+        }
+        let end = crate::undo::unix_now();
+        for (path, real) in paths.iter().zip(real) {
+            if path.symlink_metadata().is_err() {
+                job.log(Op::Trashed { path: path.clone(), real, start, end });
+            }
+        }
+        job.done_files.store(paths.len(), Ordering::Relaxed);
+    }
 }
 
 #[cfg(test)]

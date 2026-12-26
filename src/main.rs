@@ -13,6 +13,7 @@ mod notes;
 mod search;
 mod settings;
 mod theme;
+mod undo;
 mod update;
 mod usage;
 

@@ -306,6 +306,21 @@ pub fn unique_path(path: &Path) -> PathBuf {
     unreachable!()
 }
 
+/// Netzlaufwerke und Wechseldatenträger haben keinen Papierkorb.
+pub fn has_no_recycle_bin(p: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    match p.components().next() {
+        Some(Component::Prefix(pr)) => match pr.kind() {
+            Prefix::Disk(l) | Prefix::VerbatimDisk(l) => {
+                let root = HSTRING::from(format!("{}:\\", l as char));
+                unsafe { GetDriveTypeW(&root) != 3 }
+            }
+            _ => true,
+        },
+        _ => true,
+    }
+}
+
 /// Wandelt einen Pfad für Win32-APIs in die lange Form (`\\?\…`) um, damit
 /// auch Pfade über 260 Zeichen funktionieren.
 pub fn long_path(p: &Path) -> HSTRING {
