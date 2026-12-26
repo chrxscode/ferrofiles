@@ -2870,7 +2870,7 @@ impl ExplorerApp {
                                 ui.add_space(6.0);
                                 ui.label(RichText::new("Neu in dieser Version").strong());
                                 egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                                    ui.label(rel.notes.replace("\r\n", "\n"));
+                                    crate::notes::show(ui, &rel.notes);
                                 });
                             }
                             ui.add_space(8.0);

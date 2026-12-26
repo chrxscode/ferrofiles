@@ -9,6 +9,7 @@ mod copy;
 mod elevate;
 mod fsutil;
 mod icons;
+mod notes;
 mod search;
 mod settings;
 mod theme;
