@@ -270,7 +270,11 @@ mod tests {
         };
         // Diese Namen fängt FerroFiles ab; ändert Windows sie, fällt es hier auf.
         has(Target::Items(files.clone()), &["cut", "copy", "delete", "properties"]);
-        has(Target::Items(vec![files[1].clone()]), &["open", "paste", "delete"]);
+        has(Target::Items(vec![files[1].clone()]), &["open", "delete"]);
+        // „Einfügen“ bietet Windows nur an, solange Dateien in der Zwischenablage liegen (CF_HDROP = 15).
+        if unsafe { windows::Win32::System::DataExchange::IsClipboardFormatAvailable(15) }.is_ok() {
+            has(Target::Items(vec![files[1].clone()]), &["paste"]);
+        }
         // „Einfügen“ liefert Windows auf der freien Fläche nicht mit.
         has(Target::Background(base.clone()), &["properties"]);
         assert!(context_menu(&Target::Items(vec![base.join("fehlt.txt")]), HWND::default()).is_err());

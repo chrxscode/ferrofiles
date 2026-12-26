@@ -44,6 +44,8 @@ ersten Start automatisch übernommen.
 * Tabs je Spalte, Zweispalten-Ansicht (Dual Pane)
 * Breadcrumb-Adresszeile (Klick daneben = Pfad eintippen, `%USERPROFILE%` usw. wird aufgelöst)
 * Sortierbare Detailansicht mit natürlicher Sortierung, Sofort-Filter, rekursive Suche (`*`/`?`)
+* **⚡ Sofortsuche** (Strg+Umschalt+F): Treffer vom ganzen Laufwerk schon beim Tippen, von „Dieser PC“ aus auf allen Laufwerken.
+  Mehrere Wörter grenzen ein, `*`/`?` gehen auch. Braucht Adminrechte und lokale NTFS-Laufwerke
 * ZIP-Archive wie Ordner öffnen, Dateien daraus öffnen, kopieren und entpacken
 * Kopieren/Einfügen kompatibel mit dem Windows Explorer (Zwischenablage)
 * **Ziehen & Ablegen** zwischen Spalten, auf Ordner, Tabs, Adresszeile und Seitenleiste sowie von und zu anderen Programmen.
@@ -96,6 +98,7 @@ nicht (Windows-Sicherheit).
 | Strg+T / Strg+W | Tab öffnen / schließen |
 | Strg+Tab | Nächster Tab |
 | Strg+L | Adresse eingeben |
+| Strg+Umschalt+F | Sofortsuche ein/aus |
 | Strg+F | Filter; Enter darin = Unterordner durchsuchen, Esc beendet |
 | Strg+C / X / V | Kopieren / Ausschneiden / Einfügen |
 | Strg+Z | Letzten Vorgang rückgängig machen |

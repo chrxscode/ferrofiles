@@ -11,6 +11,9 @@ use crate::fsutil::{Entry, wildcard_match};
 
 pub enum SearchMsg {
     Batch(Vec<Entry>),
+    /// Zusammenfassung für die Statusleiste
+    Note(String),
+    Error(String),
     Done,
 }
 

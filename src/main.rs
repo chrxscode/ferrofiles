@@ -13,6 +13,7 @@ mod icons;
 mod notes;
 mod preview;
 mod rename;
+mod instant;
 mod search;
 mod settings;
 mod shellmenu;

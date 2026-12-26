@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -144,8 +144,12 @@ struct SearchState {
     query: String,
     rx: Receiver<SearchMsg>,
     handle: SearchHandle,
-    done: bool,
+    /// Dauer, sobald fertig
+    done: Option<Duration>,
     started: Instant,
+    note: Option<String>,
+    /// Vorige Liste noch stehen lassen, bis die ersten Treffer da sind (kein Flackern).
+    stale: bool,
 }
 
 struct Tab {
@@ -167,6 +171,8 @@ struct Tab {
     address_edit: Option<String>,
     rename: Option<(usize, String, bool)>,
     search: Option<SearchState>,
+    /// Sofortsuche aktiv, auf diesen Laufwerken.
+    instant: Option<Vec<char>>,
     scroll_to_cursor: bool,
     keep_selection: Option<(HashSet<String>, Option<String>)>,
     dirty_at: Option<Instant>,
@@ -195,11 +201,19 @@ impl Tab {
             address_edit: None,
             rename: None,
             search: None,
+            instant: None,
             scroll_to_cursor: false,
             keep_selection: None,
             dirty_at: None,
             load_started: Instant::now(),
             last_load: Duration::ZERO,
+        }
+    }
+
+    /// Sofortsuche verlassen; ihr Suchtext ist kein Filter für den Ordner.
+    fn leave_instant(&mut self) {
+        if self.instant.take().is_some() {
+            self.filter.clear();
         }
     }
 
@@ -371,6 +385,8 @@ enum Dialog {
     Rename(Box<crate::rename::Dialog>),
     About,
     Update,
+    /// Sofortsuche braucht Adminrechte
+    InstantAdmin,
     AskAdmin { dont_ask: bool },
 }
 
@@ -401,6 +417,10 @@ enum Action {
     Forward,
     Up,
     StartSearch,
+    /// Sofortsuche ein-/ausschalten
+    ToggleInstant,
+    /// Suchtext der Sofortsuche hat sich geändert
+    InstantChanged,
     ClearSearch,
     OpenWith(PathBuf),
     AnalyzeUsage(PathBuf),
@@ -460,6 +480,11 @@ pub struct ExplorerApp {
     preview: crate::preview::Previewer,
     columns: [ColumnWidths; 2],
     logo: Option<egui::TextureHandle>,
+    /// Erst bei der ersten Sofortsuche gestartet.
+    instant: Option<crate::instant::Engine>,
+    /// Spalte, deren Suchfeld beim nächsten Zeichnen den Fokus bekommt. Sofort
+    /// ginge nicht: Der angeklickte Knopf nähme ihn sich zurück.
+    focus_filter: Option<usize>,
     updater: crate::update::Updater,
     /// Update-Dialog für die gefundene Version schon gezeigt?
     update_prompted: bool,
@@ -536,6 +561,8 @@ impl ExplorerApp {
             preview: Default::default(),
             columns: Default::default(),
             logo: load_logo(&cc.egui_ctx),
+            instant: None,
+            focus_filter: None,
             updater: Default::default(),
             update_prompted: false,
             restarting: false,
@@ -596,8 +623,37 @@ impl ExplorerApp {
         self.load(pane, t);
     }
 
+    /// Startet die Sofortsuche mit dem aktuellen Text neu. Bei leerem Text wird
+    /// nur schon das Dateiverzeichnis vorbereitet.
+    fn run_instant(&mut self, pane: usize, tab_idx: usize) {
+        let show_hidden = self.settings.show_hidden;
+        let tab = &mut self.panes[pane].tabs[tab_idx];
+        let Some(drives) = tab.instant.clone() else { return };
+        let engine = self.instant.get_or_insert_with(|| crate::instant::Engine::new(self.ctx.clone()));
+        let text = tab.filter.trim().to_string();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = unbounded();
+        if !text.is_empty() {
+            if let Some(s) = tab.search.take() {
+                s.handle.cancel.store(true, Ordering::Relaxed);
+            }
+            // Ein noch laufendes Laden darf die Treffer nicht überschreiben.
+            tab.generation += 1;
+            tab.loading = false;
+            tab.error = None;
+            tab.dirty_at = None;
+            tab.rename = None;
+            let handle = SearchHandle { cancel: Arc::clone(&cancel), scanned_dirs: Default::default() };
+            tab.search = Some(SearchState { query: text.clone(), rx, handle, done: None, started: Instant::now(), note: None, stale: true });
+        }
+        engine.send(crate::instant::Request { drives, text, show_hidden, cancel, tx });
+    }
+
     fn load(&mut self, pane: usize, tab_idx: usize) {
         let tab = &mut self.panes[pane].tabs[tab_idx];
+        if tab.instant.is_some() && !tab.filter.trim().is_empty() {
+            return self.run_instant(pane, tab_idx);
+        }
         if let Some(s) = tab.search.take() {
             s.handle.cancel.store(true, Ordering::Relaxed);
         }
@@ -657,6 +713,7 @@ impl ExplorerApp {
         if tab.loc == loc && tab.search.is_none() {
             return;
         }
+        tab.instant = None;
         let old = std::mem::replace(&mut tab.loc, loc);
         let from_child = old.clone();
         tab.back.push(old);
@@ -683,6 +740,7 @@ impl ExplorerApp {
     fn go_back(&mut self, pane: usize) {
         let tab = self.panes[pane].tab_mut();
         if let Some(prev) = tab.back.pop() {
+            tab.leave_instant();
             let cur = std::mem::replace(&mut tab.loc, prev);
             tab.fwd.push(cur);
             tab.keep_selection = None;
@@ -694,6 +752,7 @@ impl ExplorerApp {
     fn go_forward(&mut self, pane: usize) {
         let tab = self.panes[pane].tab_mut();
         if let Some(next) = tab.fwd.pop() {
+            tab.leave_instant();
             let cur = std::mem::replace(&mut tab.loc, next);
             tab.back.push(cur);
             tab.keep_selection = None;
@@ -713,7 +772,8 @@ impl ExplorerApp {
                 continue;
             }
             let t = self.panes[p].active;
-            if !self.panes[p].tabs[t].loading && self.panes[p].tabs[t].search.is_none() {
+            let tab = &self.panes[p].tabs[t];
+            if !tab.loading && (tab.search.is_none() || tab.instant.is_some()) {
                 self.refresh(p, t);
             }
         }
@@ -806,13 +866,22 @@ impl ExplorerApp {
                 let mut got = false;
                 if let Some(s) = &mut t.search {
                     while let Ok(m) = s.rx.try_recv() {
+                        if std::mem::take(&mut s.stale) {
+                            t.entries.clear();
+                            t.selected.clear();
+                            t.cursor = None;
+                            t.anchor = None;
+                            got = true;
+                        }
                         match m {
+                            SearchMsg::Note(n) => s.note = Some(n),
+                            SearchMsg::Error(e) => t.error = Some(e),
                             SearchMsg::Batch(b) => {
                                 t.selected.extend(std::iter::repeat_n(false, b.len()));
                                 t.entries.extend(b);
                                 got = true;
                             }
-                            SearchMsg::Done => s.done = true,
+                            SearchMsg::Done => s.done = Some(s.started.elapsed()),
                         }
                     }
                 }
@@ -1279,15 +1348,64 @@ impl ExplorerApp {
                 tab.selected.clear();
                 tab.view.clear();
                 tab.cursor = None;
-                tab.search = Some(SearchState { query: q, rx: srx, handle, done: false, started: Instant::now() });
+                tab.search = Some(SearchState { query: q, rx: srx, handle, done: None, started: Instant::now(), note: None, stale: false });
             }
             Action::ClearSearch => {
                 let tab = self.panes[pane].tab_mut();
-                if tab.search.is_some() {
+                let searching = tab.search.is_some();
+                tab.leave_instant();
+                if searching {
                     tab.filter.clear();
                     let t = self.panes[pane].active;
                     self.load(pane, t);
                 }
+            }
+            Action::ToggleInstant => {
+                if self.usage[pane].is_some() {
+                    self.toast("Bitte zuerst die Speicheranalyse schließen.");
+                    return;
+                }
+                if self.panes[pane].tab().instant.is_some() {
+                    return self.do_action(pane, Action::ClearSearch);
+                }
+                if !crate::instant::allowed() {
+                    self.dialog = Some(Dialog::InstantAdmin);
+                    return;
+                }
+                let local = |p: &Path| match p.components().next() {
+                    Some(std::path::Component::Prefix(c)) => match c.kind() {
+                        std::path::Prefix::Disk(l) | std::path::Prefix::VerbatimDisk(l) => Some(l.to_ascii_uppercase() as char),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let drives: Vec<char> = match &self.panes[pane].tab().loc {
+                    Location::Drives => ('A'..='Z').filter(|l| crate::instant::is_ntfs(*l)).collect(),
+                    Location::Dir(p) => local(p).filter(|l| crate::instant::is_ntfs(*l)).into_iter().collect(),
+                    Location::Zip { .. } => Vec::new(),
+                };
+                let Some(&first) = drives.first() else {
+                    self.toast("Die Sofortsuche geht nur auf lokalen NTFS-Laufwerken. Hier hilft: Text eingeben und Enter.");
+                    return;
+                };
+                if matches!(self.panes[pane].tab().loc, Location::Drives) {
+                    // Treffer brauchen einen Ordner als Umgebung, damit Umbenennen usw. gehen.
+                    let sys = if drives.contains(&'C') { 'C' } else { first };
+                    self.navigate(pane, Location::Dir(PathBuf::from(format!("{sys}:\\"))));
+                }
+                let tab = self.panes[pane].tab_mut();
+                tab.instant = Some(drives);
+                let t = self.panes[pane].active;
+                self.load(pane, t);
+                if self.panes[pane].tab().search.is_none() {
+                    self.run_instant(pane, t);
+                }
+                self.focus_filter = Some(pane);
+            }
+            Action::InstantChanged => {
+                let t = self.panes[pane].active;
+                // Leerer Text: wieder den Ordner zeigen, die Sofortsuche bleibt an.
+                self.load(pane, t);
             }
         }
     }
@@ -1331,6 +1449,10 @@ impl ExplorerApp {
             if i.consume_key(egui::Modifiers::COMMAND, Key::L) {
                 let tab = self.panes[pane].tab_mut();
                 tab.address_edit = Some(tab.loc.display());
+            }
+            // Vor Strg+F: egui lässt dort zusätzliches Umschalt zu.
+            if i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::F) {
+                actions.push(Action::ToggleInstant);
             }
             if i.consume_key(egui::Modifiers::COMMAND, Key::F) {
                 focus_filter = true;
@@ -1419,7 +1541,7 @@ impl ExplorerApp {
             }
             if i.key_pressed(Key::Escape) {
                 let tab = self.panes[pane].tab_mut();
-                if tab.search.is_some() {
+                if tab.search.is_some() || tab.instant.is_some() {
                     actions.push(Action::ClearSearch);
                 } else {
                     tab.selected.iter_mut().for_each(|s| *s = false);
@@ -2007,6 +2129,13 @@ impl ExplorerApp {
                     {
                         self.undo();
                     }
+                    if ui
+                        .selectable_label(self.panes[self.active].tab().instant.is_some(), "⚡ Sofortsuche")
+                        .on_hover_text("Ganzes Laufwerk beim Tippen durchsuchen (Strg+Umschalt+F), braucht Adminrechte")
+                        .clicked()
+                    {
+                        self.do_action(self.active, Action::ToggleInstant);
+                    }
                     let usage_open = self.usage[self.active].is_some();
                     if ui
                         .selectable_label(usage_open, "📊 Speicher")
@@ -2040,9 +2169,13 @@ impl ExplorerApp {
                     {
                         self.settings.show_hidden = !self.settings.show_hidden;
                         let sh = self.settings.show_hidden;
-                        for p in &mut self.panes {
-                            for t in &mut p.tabs {
-                                t.rebuild_view(sh);
+                        for p in 0..2 {
+                            for t in 0..self.panes[p].tabs.len() {
+                                if self.panes[p].tabs[t].instant.is_some() {
+                                    self.run_instant(p, t);
+                                } else {
+                                    self.panes[p].tabs[t].rebuild_view(sh);
+                                }
                             }
                         }
                     }
@@ -2219,11 +2352,21 @@ impl ExplorerApp {
                         ui.separator();
                         ui.label(format!("{n} ausgewählt ({})", format_size(size)));
                     }
-                    if let Some(s) = &tab.search {
+                    let reading = self.instant.as_ref().map_or(0, |e| e.reading.load(Ordering::Relaxed));
+                    if tab.instant.is_some() && reading > 0 {
+                        ui.separator();
+                        ui.spinner();
+                        ui.label(format!("Dateiverzeichnis wird eingelesen … {}", crate::instant::thousands(reading)));
+                    } else if let (Some(_), Some(s)) = (&tab.instant, &tab.search) {
+                        if let Some(note) = &s.note {
+                            ui.separator();
+                            ui.label(format!("⚡ {note}"));
+                        }
+                    } else if let Some(s) = &tab.search {
                         ui.separator();
                         let dirs = s.handle.scanned_dirs.load(Ordering::Relaxed);
-                        if s.done {
-                            ui.label(format!("Suche „{}“ fertig: {dirs} Ordner in {:.1} s", s.query, s.started.elapsed().as_secs_f32()));
+                        if let Some(took) = s.done {
+                            ui.label(format!("Suche „{}“ fertig: {dirs} Ordner in {:.1} s", s.query, took.as_secs_f32()));
                         } else {
                             ui.spinner();
                             ui.label(format!("Suche „{}“ … {dirs} Ordner", s.query));
@@ -2380,18 +2523,30 @@ impl ExplorerApp {
             }
 
             // Filter / Suche
-            let hint = if tab.search.is_some() { "Suche läuft – Esc beendet" } else { "🔍 Filtern, Enter = Unterordner durchsuchen" };
+            let instant_hint = tab.instant.as_ref().map(|d| match d.as_slice() {
+                [one] => format!("⚡ Laufwerk {one}: durchsuchen …"),
+                _ => "⚡ Alle Laufwerke durchsuchen …".to_string(),
+            });
+            let hint = if let Some(h) = &instant_hint { h.as_str() } else if tab.search.is_some() { "Suche läuft – Esc beendet" } else { "🔍 Filtern, Enter = Unterordner durchsuchen" };
             let r = ui.add(
                 egui::TextEdit::singleline(&mut tab.filter)
                     .id(egui::Id::unique(("filter", pane)))
-                    .hint_text(hint)
+                    .hint_text(hint.to_string())
                     .desired_width(filter_w),
             );
-            if r.changed() && tab.search.is_none() {
+            let instant = tab.instant.is_some();
+            if self.focus_filter == Some(pane) {
+                self.focus_filter = None;
+                r.request_focus();
+            }
+            if r.changed() && instant {
+                actions.push(Action::InstantChanged);
+            } else if r.changed() && tab.search.is_none() {
                 let sh = self.settings.show_hidden;
                 self.panes[pane].tab_mut().rebuild_view(sh);
             }
-            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            // In der Sofortsuche geht es nach Enter mit den Pfeiltasten in den Treffern weiter.
+            if r.lost_focus() && !instant && ui.input(|i| i.key_pressed(Key::Enter)) {
                 actions.push(Action::StartSearch);
             }
             if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -3268,7 +3423,7 @@ impl ExplorerApp {
                     ui.checkbox(&mut self.settings.ask_admin, "Beim Start ohne Adminrechte nachfragen");
                     ui.add_space(6.0);
                     ui.label(RichText::new("Tastenkürzel").strong());
-                    ui.label("Strg+T/W Tab öffnen/schließen · Strg+L Adresse · Strg+F Filter\nF2 Umbenennen (auch mehrere) · F7 Neuer Ordner · Entf Papierkorb · Strg+Z Rückgängig\nF5/F6 Kopieren/Verschieben in andere Spalte · Tab Spalte wechseln\nAlt+Pfeiltasten Navigieren · Rücktaste Übergeordneter Ordner · Alt+P Vorschau");
+                    ui.label("Strg+T/W Tab öffnen/schließen · Strg+L Adresse · Strg+F Filter\nStrg+Umschalt+F Sofortsuche (ganzes Laufwerk, als Administrator)\nF2 Umbenennen (auch mehrere) · F7 Neuer Ordner · Entf Papierkorb · Strg+Z Rückgängig\nF5/F6 Kopieren/Verschieben in andere Spalte · Tab Spalte wechseln\nAlt+Pfeiltasten Navigieren · Rücktaste Übergeordneter Ordner · Alt+P Vorschau");
                     ui.add_space(8.0);
                     if ui.button("Schließen").clicked() {
                         close = true;
@@ -3313,6 +3468,28 @@ impl ExplorerApp {
                 }
                 if restart {
                     run = Some(Box::new(|a: &mut ExplorerApp| a.restart_elevated()));
+                }
+            }
+            Some(Dialog::InstantAdmin) => {
+                let r = egui::Modal::new(egui::Id::unique("instant_admin")).show(ctx, |ui| {
+                    ui.set_width(440.0);
+                    ui.heading("⚡ Sofortsuche");
+                    ui.add_space(4.0);
+                    ui.label("Die Sofortsuche liest das Dateiverzeichnis des Laufwerks direkt ein. Das erlaubt Windows nur Administratoren.");
+                    ui.label("Ohne Adminrechte: Text ins Filterfeld eingeben und Enter drücken, das durchsucht den aktuellen Ordner samt Unterordnern.");
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui.button(RichText::new("🛡 Als Administrator neu starten").strong()).clicked() {
+                            run = Some(Box::new(|a: &mut ExplorerApp| a.restart_elevated()));
+                            close = true;
+                        }
+                        if ui.button("Abbrechen").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                if r.should_close() && can_close {
+                    close = true;
                 }
             }
             Some(Dialog::Update) => {
