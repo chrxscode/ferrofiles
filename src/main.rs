@@ -12,6 +12,7 @@ mod fsutil;
 mod icons;
 mod notes;
 mod preview;
+mod rename;
 mod search;
 mod settings;
 mod shellmenu;

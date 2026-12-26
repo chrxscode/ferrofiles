@@ -55,6 +55,8 @@ ersten Start automatisch übernommen.
   Ausschneiden, Kopieren, Löschen und Einfügen daraus übernimmt FerroFiles, damit Strg+Z funktioniert
 * **Dateivorschau** (🖼 Vorschau oder Alt+P): Texte, PDFs zum Blättern, Bilder und alles, wofür Windows eine Miniatur kennt.
   Lädt im Hintergrund; Dateien, die nur in der Cloud liegen, werden dafür nicht heruntergeladen
+* **Mehrere umbenennen** (markieren, dann F2): Suchen und Ersetzen oder neue Namen mit Nummer und Datum, Groß-/Kleinschreibung.
+  Zeigt die neuen Namen vorab, überschreibt nie etwas und lässt sich mit Strg+Z rückgängig machen
 * Papierkorb oder endgültig löschen, Umbenennen, Neuer Ordner, Eigenschaften-Dialog, „Öffnen mit"
 * Automatisches Aktualisieren bei Änderungen im Ordner
 * Seitenleiste mit Schnellzugriff, angehefteten Ordnern und Laufwerken samt Füllstand
@@ -99,7 +101,7 @@ nicht (Windows-Sicherheit).
 | Strg+Z | Letzten Vorgang rückgängig machen |
 | F5 / F6 | In andere Spalte kopieren / verschieben (Zweispaltig), sonst F5 = Aktualisieren |
 | Tab | Spalte wechseln |
-| F2 | Umbenennen |
+| F2 | Umbenennen, bei mehreren markierten Elementen alle auf einmal |
 | F7, Strg+Umschalt+N | Neuer Ordner |
 | Entf / Umschalt+Entf | Papierkorb / endgültig löschen |
 | Alt+← / → / ↑, Rücktaste | Zurück / Vor / Übergeordneter Ordner |

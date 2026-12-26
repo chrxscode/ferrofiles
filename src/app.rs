@@ -368,6 +368,7 @@ struct Clip {
 enum Dialog {
     ConfirmDelete { paths: Vec<PathBuf>, permanent: bool },
     NewFolder { pane: usize, name: String },
+    Rename(Box<crate::rename::Dialog>),
     About,
     Update,
     AskAdmin { dont_ask: bool },
@@ -952,6 +953,13 @@ impl ExplorerApp {
         self.jobs.push(job);
     }
 
+    fn start_rename(&mut self, pairs: Vec<(PathBuf, PathBuf)>) {
+        let id = self.next_job_id();
+        let job = Job::new(id, JobKind::Rename, format!("{} Elemente umbenennen", pairs.len()), None, self.ctx.clone());
+        crate::rename::spawn(Arc::clone(&job), pairs);
+        self.jobs.push(job);
+    }
+
     fn push_undo(&mut self, title: String, ops: Vec<crate::undo::Op>) {
         if ops.is_empty() {
             return;
@@ -1134,6 +1142,13 @@ impl ExplorerApp {
             Action::StartRename => {
                 let tab = self.panes[pane].tab_mut();
                 if tab.loc.fs_dir().is_none() {
+                    return;
+                }
+                let sel = tab.selected_entries();
+                if sel.len() > 1 {
+                    let items = sel.into_iter().map(Into::into).collect();
+                    let dialog = crate::rename::Dialog::new(items, tab.entries.iter().map(|e| e.path.clone()));
+                    self.dialog = Some(Dialog::Rename(Box::new(dialog)));
                     return;
                 }
                 if let Some(&i) = tab.cursor.and_then(|c| tab.view.get(c)) {
@@ -2417,6 +2432,7 @@ impl ExplorerApp {
         let in_zip = matches!(self.panes[pane].tab().loc, Location::Zip { .. });
         let is_drives = matches!(self.panes[pane].tab().loc, Location::Drives);
         let has_clip = self.clip.is_some();
+        let sel_count = self.panes[pane].tab().selection_count().0;
         let dual = self.settings.dual_pane;
         let pinned = self.settings.pinned.clone();
         let cmp_res = if self.compare_on { self.compare.as_ref() } else { None };
@@ -2733,7 +2749,7 @@ impl ExplorerApp {
                         }
                         ui.separator();
                         if !in_zip && !is_drives {
-                            if ui.button("Umbenennen\tF2").clicked() {
+                            if ui.button(if sel_count > 1 { "Mehrere umbenennen …\tF2" } else { "Umbenennen\tF2" }).clicked() {
                                 actions.push(Action::StartRename);
                                 ui.close();
                             }
@@ -2903,6 +2919,7 @@ impl ExplorerApp {
             .map(|j| j.id)
             .collect();
         if !newly_done.is_empty() {
+            let mut renamed: Option<HashSet<String>> = None;
             for id in &newly_done {
                 let Some(job) = self.jobs.iter().find(|j| j.id == *id).cloned() else { continue };
                 let ops = std::mem::take(&mut *job.undo.lock().unwrap());
@@ -2917,10 +2934,28 @@ impl ExplorerApp {
                         self.jobs.retain(|j| j.id != *id);
                     }
                 }
+                if job.kind == JobKind::Rename {
+                    let names = ops.iter().filter_map(|o| match o {
+                        crate::undo::Op::Moved { to, .. } => Some(to.file_name()?.to_string_lossy().into_owned()),
+                        _ => None,
+                    });
+                    renamed = Some(names.collect());
+                    let errors = job.errors.lock().unwrap();
+                    if let Some(first) = errors.first() {
+                        self.toast(format!("Nicht alles umbenannt: {first}{}", if errors.len() > 1 { " (weitere unter „Vorgänge“)" } else { "" }));
+                    } else if !job.cancelled() {
+                        self.toast(format!("{} Elemente umbenannt", job.done_files.load(Ordering::Relaxed)));
+                        self.jobs.retain(|j| j.id != *id);
+                    }
+                }
                 self.push_undo(title, ops);
             }
             self.jobs_finished_seen.extend(newly_done);
             self.refresh_visible();
+            // Umbenanntes bleibt unter den neuen Namen markiert.
+            if let Some(names) = renamed {
+                self.panes[self.active].tab_mut().keep_selection = Some((names, None));
+            }
         }
         if self.jobs.is_empty() {
             return;
@@ -2984,7 +3019,7 @@ impl ExplorerApp {
                                 Phase::Cancelled => "Abgebrochen".into(),
                                 Phase::Done => {
                                     let skipped = job.skipped.load(Ordering::Relaxed);
-                                    let mut s = if matches!(job.kind, JobKind::Delete | JobKind::Recycle | JobKind::Undo) {
+                                    let mut s = if matches!(job.kind, JobKind::Delete | JobKind::Recycle | JobKind::Undo | JobKind::Rename) {
                                         // Beim Löschen gibt es keine übertragenen Bytes.
                                         format!("Fertig: {files_done} Element(e) in {}", fmt_duration(elapsed))
                                     } else {
@@ -3159,6 +3194,24 @@ impl ExplorerApp {
                     close = true;
                 }
             }
+            Some(Dialog::Rename(d)) => {
+                let r = egui::Modal::new(egui::Id::unique("rename")).show(ctx, |ui| {
+                    ui.set_width(620.0f32.min(ctx.content_rect().width() - 40.0).max(300.0));
+                    d.ui(ui)
+                });
+                let outside = r.should_close();
+                match r.inner {
+                    Some(crate::rename::Choice::Run(pairs)) => {
+                        run = Some(Box::new(move |app: &mut ExplorerApp| app.start_rename(pairs)));
+                        close = true;
+                    }
+                    Some(crate::rename::Choice::Cancel) => close = true,
+                    None => {}
+                }
+                if outside && can_close {
+                    close = true;
+                }
+            }
             Some(Dialog::About) => {
                 let r = egui::Modal::new(egui::Id::unique("about")).show(ctx, |ui| {
                     ui.set_width(400.0);
@@ -3215,7 +3268,7 @@ impl ExplorerApp {
                     ui.checkbox(&mut self.settings.ask_admin, "Beim Start ohne Adminrechte nachfragen");
                     ui.add_space(6.0);
                     ui.label(RichText::new("Tastenkürzel").strong());
-                    ui.label("Strg+T/W Tab öffnen/schließen · Strg+L Adresse · Strg+F Filter\nF2 Umbenennen · F7 Neuer Ordner · Entf Papierkorb · Strg+Z Rückgängig\nF5/F6 Kopieren/Verschieben in andere Spalte · Tab Spalte wechseln\nAlt+Pfeiltasten Navigieren · Rücktaste Übergeordneter Ordner · Alt+P Vorschau");
+                    ui.label("Strg+T/W Tab öffnen/schließen · Strg+L Adresse · Strg+F Filter\nF2 Umbenennen (auch mehrere) · F7 Neuer Ordner · Entf Papierkorb · Strg+Z Rückgängig\nF5/F6 Kopieren/Verschieben in andere Spalte · Tab Spalte wechseln\nAlt+Pfeiltasten Navigieren · Rücktaste Übergeordneter Ordner · Alt+P Vorschau");
                     ui.add_space(8.0);
                     if ui.button("Schließen").clicked() {
                         close = true;

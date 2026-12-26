@@ -34,6 +34,7 @@ pub enum JobKind {
     Recycle,
     Extract,
     Undo,
+    Rename,
 }
 
 impl JobKind {
@@ -45,6 +46,7 @@ impl JobKind {
             JobKind::Recycle => "In Papierkorb",
             JobKind::Extract => "Entpacken",
             JobKind::Undo => "Rückgängig",
+            JobKind::Rename => "Umbenennen",
         }
     }
 }
@@ -411,7 +413,7 @@ fn scan(
 }
 
 /// Vergleichsschlüssel: Windows unterscheidet keine Groß-/Kleinschreibung.
-fn path_key(p: &Path) -> String {
+pub(crate) fn path_key(p: &Path) -> String {
     p.to_string_lossy().to_lowercase()
 }
 
