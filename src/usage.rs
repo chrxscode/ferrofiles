@@ -780,7 +780,7 @@ impl UsageView {
         let folder = icons.folder(&ctx);
         TableBuilder::new(ui)
             .id_salt(("usage_tree", pane))
-            .striped(true)
+            .striped(!crate::glass::active())
             .resizable(true)
             .sense(Sense::click())
             .auto_shrink(false)
@@ -948,7 +948,7 @@ impl UsageView {
         let sel_count = self.selected.len();
         TableBuilder::new(ui)
             .id_salt(("usage_top", pane))
-            .striped(true)
+            .striped(!crate::glass::active())
             .resizable(true)
             .sense(Sense::click())
             .auto_shrink(false)
@@ -1299,7 +1299,7 @@ impl UsageView {
         let total = self.tree.as_ref().map(|t| t.nodes[0].size).unwrap_or(0).max(1);
         TableBuilder::new(ui)
             .id_salt(("usage_types", pane))
-            .striped(true)
+            .striped(!crate::glass::active())
             .resizable(true)
             .auto_shrink(false)
             .cell_layout(Layout::left_to_right(Align::Center))

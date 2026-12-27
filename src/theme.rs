@@ -87,7 +87,43 @@ fn dark() -> Visuals {
     v.widgets.inactive.bg_fill = Color32::from_rgb(0x2A, 0x2D, 0x35);
     v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x34, 0x38, 0x42);
     v.widgets.active.weak_bg_fill = Color32::from_rgb(0x3C, 0x41, 0x4C);
+    if crate::glass::active() {
+        glass(&mut v);
+    }
     v
+}
+
+/// Füllfarbe für Fortschrittsbalken: Die Auswahlfarbe ist im Glas zu blass.
+pub fn progress_fill(v: &Visuals) -> Color32 {
+    if crate::glass::active() { ACCENT.gamma_multiply(0.6) } else { v.selection.bg_fill }
+}
+
+/// Durchscheinende Flächen; Knöpfe sind in Ruhe unsichtbar.
+fn glass(v: &mut Visuals) {
+    let white = Color32::from_white_alpha;
+    v.panel_fill = Color32::TRANSPARENT;
+    v.faint_bg_color = white(7);
+    v.extreme_bg_color = Color32::from_black_alpha(80);
+    v.window_fill = Color32::from_rgb(0x1B, 0x1B, 0x1E);
+    v.window_stroke = Stroke::new(1.0, white(28));
+    v.override_text_color = None;
+    v.selection.bg_fill = ACCENT.gamma_multiply(0.18);
+    v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
+    v.table.resize_stroke = Some(Stroke::NONE);
+    v.table.hovered_row_fill = Some(white(14));
+    let w = &mut v.widgets;
+    w.noninteractive.bg_stroke = Stroke::new(1.0, white(14));
+    w.noninteractive.fg_stroke.color = Color32::from_rgb(0xD8, 0xD8, 0xDC);
+    w.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    w.inactive.bg_fill = white(20);
+    w.inactive.bg_stroke = Stroke::NONE;
+    w.inactive.fg_stroke.color = Color32::from_rgb(0xDC, 0xDC, 0xE0);
+    for (s, fill, line) in [(&mut w.hovered, 16, 30), (&mut w.active, 30, 62), (&mut w.open, 20, 30)] {
+        s.weak_bg_fill = white(fill);
+        s.bg_fill = white(fill + 12);
+        s.bg_stroke = Stroke::new(1.0, white(line));
+        s.expansion = 0.0;
+    }
 }
 
 fn light() -> Visuals {

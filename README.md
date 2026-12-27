@@ -45,6 +45,7 @@ ersten Start automatisch übernommen.
 * Breadcrumb-Adresszeile (Klick daneben = Pfad eintippen, `%USERPROFILE%` usw. wird aufgelöst)
 * Sortierbare Detailansicht mit natürlicher Sortierung, Sofort-Filter, rekursive Suche (`*`/`?`)
 * **⚡ Sofortsuche** (Strg+Umschalt+F): Treffer vom ganzen Laufwerk schon beim Tippen, von „Dieser PC“ aus auf allen Laufwerken.
+* **Design „Glas“** (Einstellungen): dunkles, durchscheinendes Fenster mit Tabs in der Titelleiste. Der unscharfe Hintergrund braucht Windows 11 (ab 22H2).
   Mehrere Wörter grenzen ein, `*`/`?` gehen auch. Braucht Adminrechte und lokale NTFS-Laufwerke
 * ZIP-Archive wie Ordner öffnen, Dateien daraus öffnen, kopieren und entpacken
 * Kopieren/Einfügen kompatibel mit dem Windows Explorer (Zwischenablage)

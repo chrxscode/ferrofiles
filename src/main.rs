@@ -9,6 +9,7 @@ mod copy;
 mod dragdrop;
 mod elevate;
 mod fsutil;
+mod glass;
 mod icons;
 mod notes;
 mod preview;
@@ -89,7 +90,17 @@ fn main() {
 }
 
 fn run(backends: wgpu::Backends, force_software: bool, start_path: Vec<std::path::PathBuf>) -> eframe::Result {
+    let state_file = settings::portable_data_dir()
+        .map(|d| d.join("state.ron"))
+        .or_else(|| eframe::storage_dir(APP_ID).map(|d| d.join("app.ron")));
+    let glass = std::env::args().any(|a| a == "--glas") || state_file.is_some_and(|f| settings::saved_glass(&f));
+    glass::set_active(glass);
+
     let mut setup = WgpuSetupCreateNew::without_display_handle();
+    if glass {
+        // Nur so kann DirectX 12 durchsichtige Fenster zeichnen.
+        setup.instance_descriptor.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
+    }
     // DX12 bringt unter Windows immer den Software-Rasterizer WARP mit,
     // dadurch läuft die Oberfläche auch auf Servern ohne GPU.
     setup.instance_descriptor.backends = backends;
@@ -115,6 +126,8 @@ fn run(backends: wgpu::Backends, force_software: bool, start_path: Vec<std::path
             ))
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([640.0, 400.0])
+            .with_transparent(glass)
+            .with_decorations(!glass)
             .with_drag_and_drop(true),
         renderer: eframe::Renderer::Wgpu,
         wgpu_options,

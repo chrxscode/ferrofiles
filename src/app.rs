@@ -440,8 +440,15 @@ struct ColumnWidths {
     widths: [f32; 4],
 }
 
+#[path = "glass_ui.rs"]
+mod glass_ui;
+
 pub struct ExplorerApp {
     settings: Settings,
+    /// Zeichnet Windows im Glasdesign den unscharfen Hintergrund?
+    blur: bool,
+    /// Fenstergröße und wie oft die Fläche darunter noch zu leeren ist.
+    glass_clear: (egui::Vec2, u8),
     panes: [Pane; 2],
     active: usize,
     next_id: u64,
@@ -497,10 +504,13 @@ pub struct ExplorerApp {
 
 impl ExplorerApp {
     pub fn new(cc: &eframe::CreationContext<'_>, start: Vec<PathBuf>) -> Self {
-        let settings: Settings = cc
+        let mut settings: Settings = cc
             .storage
             .and_then(|s| eframe::get_value(s, "settings"))
             .unwrap_or_default();
+        if crate::glass::active() {
+            settings.design = settings::Design::Glass;
+        }
         theme::apply(&cc.egui_ctx);
         apply_theme_mode(&cc.egui_ctx, settings.theme);
 
@@ -566,8 +576,16 @@ impl ExplorerApp {
             updater: Default::default(),
             update_prompted: false,
             restarting: false,
+            blur: false,
+            glass_clear: Default::default(),
             settings,
         };
+        if crate::glass::active() {
+            // Sonst legt Windows bei hellem System eine helle Tönung unter das Glas.
+            cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));
+            app.blur = app.window.is_some_and(|w| crate::glass::enable_blur(w.hwnd()));
+            crate::log(&format!("Design Glas, Unschärfe: {}", app.blur));
+        }
         app.shell_menu = app.window.and_then(|w| crate::shellmenu::ShellMenu::new(w.hwnd()));
         if app.settings.check_updates {
             app.updater.check(&cc.egui_ctx, false);
@@ -1602,6 +1620,8 @@ impl ExplorerApp {
 }
 
 fn apply_theme_mode(ctx: &egui::Context, mode: ThemeMode) {
+    // Glas gibt es nur dunkel.
+    let mode = if crate::glass::active() { ThemeMode::Dark } else { mode };
     ctx.set_theme(match mode {
         ThemeMode::System => egui::ThemePreference::System,
         ThemeMode::Dark => egui::ThemePreference::Dark,
@@ -1701,6 +1721,10 @@ impl eframe::App for ExplorerApp {
         eframe::set_value(storage, "settings", &self.settings);
     }
 
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        if crate::glass::active() { [0.0; 4] } else { egui::Color32::from_rgba_unmultiplied(12, 12, 12, 180).to_normalized_gamma_f32() }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.process_messages();
@@ -1710,12 +1734,26 @@ impl eframe::App for ExplorerApp {
         self.drop_zones.clear();
 
         self.update_compare();
-        self.toolbar_ui(ui);
-        self.compare_bar_ui(ui);
+        let glass = crate::glass::active();
+        if glass {
+            self.glass_background(ui);
+            self.glass_titlebar(ui);
+            self.glass_nav_panel(ui);
+        } else {
+            self.toolbar_ui(ui);
+            self.compare_bar_ui(ui);
+        }
         self.jobs_ui(ui);
-        self.statusbar_ui(ui);
+        if !glass {
+            self.statusbar_ui(ui);
+        }
         if self.settings.sidebar_visible {
             self.sidebar_ui(ui);
+        }
+        if glass {
+            self.statusbar_ui(ui);
+            self.glass_toolbar(ui);
+            self.compare_bar_ui(ui);
         }
         if self.settings.preview_visible {
             self.preview_ui(ui);
@@ -1747,6 +1785,9 @@ impl eframe::App for ExplorerApp {
         self.update_tick(&ctx);
         self.settings_window(&ctx);
         self.toast_ui(&ctx);
+        if glass {
+            self.glass_resize(&ctx);
+        }
 
         if self.jobs.iter().any(|j| !j.is_finished()) {
             ctx.request_repaint_after(Duration::from_millis(200));
@@ -2010,7 +2051,9 @@ impl ExplorerApp {
         egui::Panel::top("comparebar")
             .frame(egui::Frame::new().fill(ui.visuals().faint_bg_color).inner_margin(egui::Margin::symmetric(10, 5)))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                // Passt nicht alles in eine Zeile: umbrechen statt überlappen.
+                let narrow = ui.available_width() < 1250.0;
+                let bar = |ui: &mut egui::Ui| {
                     use crate::compare::CmpState as S;
                     ui.strong("Vergleich");
                     ui.separator();
@@ -2021,8 +2064,10 @@ impl ExplorerApp {
                     };
                     let chip = |ui: &mut egui::Ui, st: S, text: String| {
                         let col = st.color(dark).unwrap_or(ui.visuals().weak_text_color());
-                        ui.label(RichText::new("■").color(col));
-                        ui.label(text);
+                        let mut job = egui::text::LayoutJob::default();
+                        RichText::new("■  ").color(col).append_to(&mut job, ui.style(), egui::FontSelection::Default, Align::Center);
+                        RichText::new(text).append_to(&mut job, ui.style(), egui::FontSelection::Default, Align::Center);
+                        ui.add(egui::Label::new(job).extend());
                     };
                     for (side, name) in [(0usize, "Links"), (1usize, "Rechts")] {
                         let k = c.counts[side];
@@ -2049,26 +2094,42 @@ impl ExplorerApp {
                     if c.pending == 0 && l.only_here + l.newer + l.diff + r.only_here + r.newer + r.older + r.diff + l.older + l.dirs_differ == 0 {
                         ui.label(RichText::new("✔ Beide Ordner sind gleich").color(crate::compare::CmpState::OnlyHere.color(dark).unwrap_or_default()));
                     }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("🗙").on_hover_text("Vergleich beenden").clicked() {
-                            close = true;
+                    let mut button = |ui: &mut egui::Ui, which: usize| match which {
+                        0 => {
+                            if ui.button("🗙").on_hover_text("Vergleich beenden").clicked() {
+                                close = true;
+                            }
                         }
-                        if ui
-                            .add_enabled(r_give > 0, egui::Button::new(format!("⬅ {r_give} nach links")))
-                            .on_hover_text("Fehlende und neuere Einträge (auch in Unterordnern) von rechts nach links kopieren. Neuere Dateien im Ziel werden nie überschrieben.")
-                            .clicked()
-                        {
-                            sync = Some(1);
+                        1 => {
+                            if ui
+                                .add_enabled(r_give > 0, egui::Button::new(format!("⬅ {r_give} nach links")))
+                                .on_hover_text("Fehlende und neuere Einträge (auch in Unterordnern) von rechts nach links kopieren. Neuere Dateien im Ziel werden nie überschrieben.")
+                                .clicked()
+                            {
+                                sync = Some(1);
+                            }
                         }
-                        if ui
-                            .add_enabled(l_give > 0, egui::Button::new(format!("{l_give} nach rechts ➡")))
-                            .on_hover_text("Fehlende und neuere Einträge (auch in Unterordnern) von links nach rechts kopieren. Neuere Dateien im Ziel werden nie überschrieben.")
-                            .clicked()
-                        {
-                            sync = Some(0);
+                        _ => {
+                            if ui
+                                .add_enabled(l_give > 0, egui::Button::new(format!("{l_give} nach rechts ➡")))
+                                .on_hover_text("Fehlende und neuere Einträge (auch in Unterordnern) von links nach rechts kopieren. Neuere Dateien im Ziel werden nie überschrieben.")
+                                .clicked()
+                            {
+                                sync = Some(0);
+                            }
                         }
-                    });
-                });
+                    };
+                    if narrow {
+                        [2, 1, 0].into_iter().for_each(|b| button(ui, b));
+                    } else {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| (0..3).for_each(|b| button(ui, b)));
+                    }
+                };
+                if narrow {
+                    ui.horizontal_wrapped(bar);
+                } else {
+                    ui.horizontal(bar);
+                }
             });
         if close {
             self.compare_on = false;
@@ -2076,6 +2137,56 @@ impl ExplorerApp {
         }
         if let Some(p) = sync {
             self.sync_to_other(p);
+        }
+    }
+
+    /// Zweite Spalte ein-/ausblenden.
+    fn toggle_dual(&mut self) {
+        self.settings.dual_pane = !self.settings.dual_pane;
+        if self.settings.dual_pane && self.panes[1].tab().entries.is_empty() {
+            let t = self.panes[1].active;
+            self.load(1, t);
+        }
+    }
+
+    /// Spaltenvergleich ein-/ausschalten.
+    fn toggle_compare(&mut self) {
+        self.compare_on = !self.compare_on;
+        self.compare = None;
+        if self.compare_on && !self.settings.dual_pane {
+            self.settings.dual_pane = true;
+            if self.panes[1].tab().entries.is_empty() {
+                let t = self.panes[1].active;
+                self.load(1, t);
+            }
+        }
+    }
+
+    /// Speicheranalyse öffnen bzw. schließen.
+    fn toggle_usage(&mut self) {
+        if self.usage[self.active].is_some() {
+            if let Some(v) = self.usage[self.active].take() {
+                v.cancel();
+            }
+        } else if let Some(p) = self.usage_target() {
+            self.do_action(self.active, Action::AnalyzeUsage(p));
+        } else {
+            self.toast("Bitte einen Ordner öffnen oder ein Laufwerk auswählen.");
+        }
+    }
+
+    /// Versteckte Dateien ein-/ausblenden.
+    fn toggle_hidden(&mut self) {
+        self.settings.show_hidden = !self.settings.show_hidden;
+        let sh = self.settings.show_hidden;
+        for p in 0..2 {
+            for t in 0..self.panes[p].tabs.len() {
+                if self.panes[p].tabs[t].instant.is_some() {
+                    self.run_instant(p, t);
+                } else {
+                    self.panes[p].tabs[t].rebuild_view(sh);
+                }
+            }
         }
     }
 
@@ -2099,26 +2210,14 @@ impl ExplorerApp {
                         .on_hover_text("Zwei Ordner nebeneinander. F5 kopiert, F6 verschiebt in die andere Spalte, Tab wechselt.")
                         .clicked()
                     {
-                        self.settings.dual_pane = !self.settings.dual_pane;
-                        if self.settings.dual_pane && self.panes[1].tab().entries.is_empty() {
-                            let t = self.panes[1].active;
-                            self.load(1, t);
-                        }
+                        self.toggle_dual();
                     }
                     if ui
                         .selectable_label(self.compare_on, "⚖ Vergleichen")
                         .on_hover_text("Beide Spalten vergleichen: grün = fehlt drüben, orange = neuer, rot = älter, lila = andere Größe")
                         .clicked()
                     {
-                        self.compare_on = !self.compare_on;
-                        self.compare = None;
-                        if self.compare_on && !self.settings.dual_pane {
-                            self.settings.dual_pane = true;
-                            if self.panes[1].tab().entries.is_empty() {
-                                let t = self.panes[1].active;
-                                self.load(1, t);
-                            }
-                        }
+                        self.toggle_compare();
                     }
                     let undo_tip = self.undo_label();
                     if ui
@@ -2142,15 +2241,7 @@ impl ExplorerApp {
                         .on_hover_text("Speicherbelegung des aktuellen Ordners/Laufwerks analysieren und aufräumen (wie TreeSize)")
                         .clicked()
                     {
-                        if usage_open {
-                            if let Some(v) = self.usage[self.active].take() {
-                                v.cancel();
-                            }
-                        } else if let Some(p) = self.usage_target() {
-                            self.do_action(self.active, Action::AnalyzeUsage(p));
-                        } else {
-                            self.toast("Bitte einen Ordner öffnen oder ein Laufwerk auswählen.");
-                        }
+                        self.toggle_usage();
                     }
                     if ui.selectable_label(self.settings.sidebar_visible, "☰ Seitenleiste").clicked() {
                         self.settings.sidebar_visible = !self.settings.sidebar_visible;
@@ -2167,17 +2258,7 @@ impl ExplorerApp {
                         .on_hover_text("Versteckte und Systemdateien anzeigen")
                         .clicked()
                     {
-                        self.settings.show_hidden = !self.settings.show_hidden;
-                        let sh = self.settings.show_hidden;
-                        for p in 0..2 {
-                            for t in 0..self.panes[p].tabs.len() {
-                                if self.panes[p].tabs[t].instant.is_some() {
-                                    self.run_instant(p, t);
-                                } else {
-                                    self.panes[p].tabs[t].rebuild_view(sh);
-                                }
-                            }
-                        }
+                        self.toggle_hidden();
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.button("ℹ").on_hover_text("Über FerroFiles").clicked() {
@@ -2245,23 +2326,51 @@ impl ExplorerApp {
         let mut new_tab: Option<Location> = None;
         let mut analyze: Option<PathBuf> = None;
         let mut zones: Vec<(egui::Rect, PathBuf)> = Vec::new();
+        let glass = crate::glass::active();
+        let mut open_settings = false;
         egui::Panel::left("sidebar")
             .resizable(true)
             .default_size(220.0)
             .min_size(150.0)
-            .frame(egui::Frame::new().fill(ui.visuals().faint_bg_color).inner_margin(egui::Margin::symmetric(8, 8)))
+            .show_separator_line(!glass)
+            .frame(egui::Frame::new().fill(if glass { Color32::TRANSPARENT } else { ui.visuals().faint_bg_color }).inner_margin(egui::Margin::symmetric(8, 8)))
             .show(ui, |ui| {
+                if glass {
+                    egui::Panel::bottom("glass_settings").show_separator_line(false).frame(egui::Frame::new()).show(ui, |ui| {
+                        let w = ui.available_width();
+                        open_settings = crate::glass::item(ui, crate::glass::Icon::Gear, "Einstellungen", false, Some(w), 0.0).clicked();
+                    });
+                }
                 egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    let head = |ui: &mut egui::Ui, caps: &str, text: &str| {
+                        if glass {
+                            ui.add_space(6.0);
+                            ui.label(RichText::new(text).size(12.0).weak());
+                        } else {
+                            ui.label(RichText::new(caps).small().weak());
+                        }
+                    };
                     let dark = ui.visuals().dark_mode;
                     let current = self.panes[self.active].tab().loc.clone();
                     let ctx = ui.ctx().clone();
                     let mut item = |ui: &mut egui::Ui, tex: Option<egui::TextureHandle>, icon: &str, label: &str, loc: Location| -> egui::Response {
                         let sel = current == loc;
-                        let r = ui.add(
-                            icon_button(sel, tex.as_ref(), icon, label)
-                                .frame_when_inactive(false)
-                                .min_size(egui::vec2(ui.available_width(), 26.0)),
-                        );
+                        let r = if glass {
+                            use crate::glass::Icon;
+                            let icon = match &loc {
+                                Location::Drives => Icon::Home,
+                                Location::Dir(p) if p.parent().is_none() => Icon::Drive,
+                                _ => Icon::Folder,
+                            };
+                            let w = ui.available_width();
+                            crate::glass::item(ui, icon, label, sel, Some(w), 0.0)
+                        } else {
+                            ui.add(
+                                icon_button(sel, tex.as_ref(), icon, label)
+                                    .frame_when_inactive(false)
+                                    .min_size(egui::vec2(ui.available_width(), 26.0)),
+                            )
+                        };
                         if let Some(d) = drop_dir(&loc) {
                             zones.push((r.rect.intersect(ui.clip_rect()), d));
                         }
@@ -2273,7 +2382,7 @@ impl ExplorerApp {
                         }
                         r
                     };
-                    ui.label(RichText::new("SCHNELLZUGRIFF").small().weak());
+                    head(ui, "SCHNELLZUGRIFF", "Schnellzugriff");
                     for (icon, label, path) in quick_access() {
                         if let Some(p) = path {
                             let tex = self.icons.by_path(&ctx, &p);
@@ -2282,7 +2391,7 @@ impl ExplorerApp {
                     }
                     if !self.settings.pinned.is_empty() {
                         ui.add_space(8.0);
-                        ui.label(RichText::new("ANGEHEFTET").small().weak());
+                        head(ui, "ANGEHEFTET", "Angeheftet");
                         for p in self.settings.pinned.clone() {
                             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().into_owned());
                             let tex = self.icons.by_path(&ctx, &p).or_else(|| self.icons.folder(&ctx));
@@ -2296,7 +2405,7 @@ impl ExplorerApp {
                         }
                     }
                     ui.add_space(8.0);
-                    ui.label(RichText::new("DIESER PC").small().weak());
+                    head(ui, "DIESER PC", "Laufwerke");
                     let pc = self.icons.by_path(&ctx, Path::new("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"));
                     item(ui, pc, "💻", "Dieser PC", Location::Drives);
                     for d in &self.drives.1 {
@@ -2313,19 +2422,26 @@ impl ExplorerApp {
                         if d.total > 0 {
                             let used = 1.0 - d.free as f32 / d.total as f32;
                             let fill = if used > 0.9 { Color32::from_rgb(0xD9, 0x48, 0x48) } else if dark { theme::ACCENT } else { theme::ACCENT_LIGHT };
+                            if glass {
+                                ui.spacing_mut().interact_size.y = 4.0;
+                            }
                             ui.horizontal(|ui| {
                                 ui.add_space(30.0);
                                 ui.add(egui::ProgressBar::new(used).desired_height(4.0).desired_width((ui.available_width() - 4.0).max(0.0)).fill(fill));
                             });
                             ui.horizontal(|ui| {
                                 ui.add_space(26.0);
-                                ui.label(RichText::new(format!("{} frei von {}", format_size(d.free), format_size(d.total))).small().weak());
+                                let text = RichText::new(format!("{} frei von {}", format_size(d.free), format_size(d.total))).weak();
+                                ui.label(if glass { text.size(11.0) } else { text.small() });
                             });
                         }
                     }
                 });
             });
         self.drop_zones.extend(zones);
+        if open_settings {
+            self.show_settings = !self.show_settings;
+        }
         if let Some(l) = nav {
             self.navigate(self.active, l);
         }
@@ -2341,8 +2457,10 @@ impl ExplorerApp {
     }
 
     fn statusbar_ui(&mut self, ui: &mut egui::Ui) {
+        let glass = crate::glass::active();
         egui::Panel::bottom("status")
-            .frame(egui::Frame::new().fill(ui.visuals().faint_bg_color).inner_margin(egui::Margin::symmetric(10, 3)))
+            .show_separator_line(!glass)
+            .frame(egui::Frame::new().fill(if glass { Color32::TRANSPARENT } else { ui.visuals().faint_bg_color }).inner_margin(egui::Margin::symmetric(10, 3)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let tab = self.panes[self.active].tab();
@@ -2386,6 +2504,104 @@ impl ExplorerApp {
             });
     }
 
+    fn address_bar(&mut self, ui: &mut egui::Ui, pane: usize, addr_w: f32, actions: &mut Vec<Action>, zones: &mut Vec<(egui::Rect, PathBuf)>) {
+        let glass = crate::glass::active();
+        let tab = self.panes[pane].tab_mut();
+        // Adresszeile: Breadcrumbs, Klick in den freien Bereich → Texteingabe.
+        if let Some(edit) = &mut tab.address_edit {
+            let id = egui::Id::unique(("addr", pane));
+            let r = ui.add(egui::TextEdit::singleline(edit).id(id).desired_width(addr_w));
+            if !r.has_focus() && !r.lost_focus() {
+                r.request_focus();
+            }
+            if r.lost_focus() {
+                let enter = ui.input(|i| i.key_pressed(Key::Enter));
+                let text = edit.clone();
+                tab.address_edit = None;
+                if enter {
+                    match Location::parse(&text) {
+                        Some(l) => actions.push(Action::Navigate(l)),
+                        None => actions.push(Action::Navigate(tab.loc.clone())),
+                    }
+                }
+            }
+        } else {
+            let frame = egui::Frame::new()
+                .fill(if glass { crate::glass::white(11) } else { ui.visuals().extreme_bg_color })
+                .corner_radius(if glass { 17 } else { 6 })
+                .stroke(if glass { egui::Stroke::NONE } else { ui.visuals().widgets.noninteractive.bg_stroke })
+                .inner_margin(if glass { egui::Margin::symmetric(12, 5) } else { egui::Margin::symmetric(4, 1) });
+            let resp = frame
+                .show(ui, |ui| {
+                    if glass {
+                        ui.spacing_mut().interact_size.y = 22.0;
+                    }
+                    ui.set_width((addr_w - if glass { 26.0 } else { 10.0 }).max(1.0));
+                    ui.set_height(22.0);
+                    egui::ScrollArea::horizontal().id_salt(("crumbs", pane)).stick_to_right(true).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            for (label, loc) in breadcrumbs(&tab.loc) {
+                                let r = ui.add(egui::Button::new(label).frame_when_inactive(false));
+                                if let Some(d) = drop_dir(&loc) {
+                                    zones.push((r.rect.intersect(ui.clip_rect()), d));
+                                }
+                                if r.clicked() {
+                                    actions.push(Action::Navigate(loc));
+                                }
+                                ui.label(RichText::new(" › ").weak());
+                            }
+                        });
+                    });
+                })
+                .response;
+            if resp.interact(Sense::click()).clicked() {
+                tab.address_edit = Some(tab.loc.display());
+            }
+        }
+    }
+
+    fn filter_field(&mut self, ui: &mut egui::Ui, pane: usize, filter_w: f32, actions: &mut Vec<Action>) {
+        let tab = self.panes[pane].tab_mut();
+        // Filter / Suche
+        let instant_hint = tab.instant.as_ref().map(|d| match d.as_slice() {
+            [one] => format!("⚡ Laufwerk {one}: durchsuchen …"),
+            _ => "⚡ Alle Laufwerke durchsuchen …".to_string(),
+        });
+        let hint = if let Some(h) = &instant_hint { h.as_str() } else if tab.search.is_some() { "Suche läuft – Esc beendet" } else { "🔍 Filtern, Enter = Unterordner durchsuchen" };
+        let glass = crate::glass::active();
+        let big = glass && tab.instant.is_some();
+        let hint = if glass { hint.trim_start_matches(['⚡', '🔍', ' ']) } else { hint };
+        let mut edit = egui::TextEdit::singleline(&mut tab.filter);
+        if glass {
+            edit = edit.frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 6))).font(egui::FontId::proportional(if big { 18.0 } else { 13.5 }));
+        }
+        let r = ui.add(
+            edit
+                .id(egui::Id::unique(("filter", pane)))
+                .hint_text(hint.to_string())
+                .desired_width(filter_w),
+        );
+        let instant = tab.instant.is_some();
+        if self.focus_filter == Some(pane) {
+            self.focus_filter = None;
+            r.request_focus();
+        }
+        if r.changed() && instant {
+            actions.push(Action::InstantChanged);
+        } else if r.changed() && tab.search.is_none() {
+            let sh = self.settings.show_hidden;
+            self.panes[pane].tab_mut().rebuild_view(sh);
+        }
+        // In der Sofortsuche geht es nach Enter mit den Pfeiltasten in den Treffern weiter.
+        if r.lost_focus() && !instant && ui.input(|i| i.key_pressed(Key::Enter)) {
+            actions.push(Action::StartSearch);
+        }
+        if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+            actions.push(Action::ClearSearch);
+        }
+    }
+
     fn pane_ui(&mut self, ui: &mut egui::Ui, pane: usize) {
         let rect = ui.max_rect();
         self.pane_rects[pane] = rect;
@@ -2405,6 +2621,54 @@ impl ExplorerApp {
         let mut actions: Vec<Action> = Vec::new();
         let mut zones: Vec<(egui::Rect, PathBuf)> = Vec::new();
 
+        if crate::glass::active() {
+            if dual {
+                ui.horizontal(|ui| {
+                    let w = (ui.available_width() - 44.0).max(40.0);
+                    self.glass_tabs(ui, pane, w, &mut actions, &mut zones);
+                });
+                self.glass_nav(ui, pane, &mut actions, &mut zones);
+            }
+            if self.panes[pane].tab().instant.is_some() {
+                self.glass_search(ui, pane, &mut actions);
+            }
+        } else {
+            self.pane_head(ui, pane, &mut actions, &mut zones);
+        }
+
+        // --- Dateiliste ---
+        let stroke = if dual && is_active {
+            egui::Stroke::new(1.5, if ui.visuals().dark_mode { theme::ACCENT } else { theme::ACCENT_LIGHT })
+        } else if crate::glass::active() {
+            // Gleiche Breite wie der orange Rahmen, damit beide Spalten auf einer Höhe bleiben.
+            egui::Stroke::new(if dual { 1.5 } else { 0.0 }, Color32::TRANSPARENT)
+        } else {
+            ui.visuals().widgets.noninteractive.bg_stroke
+        };
+        egui::Frame::new()
+            .fill(ui.visuals().extreme_bg_color)
+            .stroke(stroke)
+            .corner_radius(8)
+            .inner_margin(egui::Margin::symmetric(4, 2))
+            .show(ui, |ui| {
+                ui.set_min_size(ui.available_size().max(egui::Vec2::ZERO));
+                // Freie Fläche = aktueller Ordner; bei Suchtreffern wäre das mehrdeutig.
+                let tab = self.panes[pane].tab();
+                if let Some(d) = drop_dir(&tab.loc).filter(|_| tab.search.is_none()) {
+                    self.drop_zones.push((ui.max_rect(), d));
+                }
+                self.table_ui(ui, pane, &mut actions);
+            });
+
+        self.drop_zones.extend(zones);
+        for a in actions {
+            self.active = pane;
+            self.do_action(pane, a);
+        }
+    }
+
+    /// Tab-Leiste und Navigationszeile des klassischen Designs.
+    fn pane_head(&mut self, ui: &mut egui::Ui, pane: usize, actions: &mut Vec<Action>, zones: &mut Vec<(egui::Rect, PathBuf)>) {
         // --- Tab-Leiste ---
         ui.horizontal(|ui| {
             let mut close: Option<usize> = None;
@@ -2471,115 +2735,9 @@ impl ExplorerApp {
             let filter_w = 220.0f32.min(ui.available_width() * 0.35).max(0.0);
             // Bei sehr schmalen Fenstern nie negativ werden.
             let addr_w = (ui.available_width() - filter_w - 12.0).max(10.0);
-            let tab = self.panes[pane].tab_mut();
-            // Adresszeile: Breadcrumbs, Klick in den freien Bereich → Texteingabe.
-            if let Some(edit) = &mut tab.address_edit {
-                let id = egui::Id::unique(("addr", pane));
-                let r = ui.add(egui::TextEdit::singleline(edit).id(id).desired_width(addr_w));
-                if !r.has_focus() && !r.lost_focus() {
-                    r.request_focus();
-                }
-                if r.lost_focus() {
-                    let enter = ui.input(|i| i.key_pressed(Key::Enter));
-                    let text = edit.clone();
-                    tab.address_edit = None;
-                    if enter {
-                        match Location::parse(&text) {
-                            Some(l) => actions.push(Action::Navigate(l)),
-                            None => actions.push(Action::Navigate(tab.loc.clone())),
-                        }
-                    }
-                }
-            } else {
-                let frame = egui::Frame::new()
-                    .fill(ui.visuals().extreme_bg_color)
-                    .corner_radius(6)
-                    .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-                    .inner_margin(egui::Margin::symmetric(4, 1));
-                let resp = frame
-                    .show(ui, |ui| {
-                        ui.set_width(addr_w - 10.0);
-                        ui.set_height(22.0);
-                        egui::ScrollArea::horizontal().id_salt(("crumbs", pane)).stick_to_right(true).show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 0.0;
-                                for (label, loc) in breadcrumbs(&tab.loc) {
-                                    let r = ui.add(egui::Button::new(label).frame_when_inactive(false));
-                                    if let Some(d) = drop_dir(&loc) {
-                                        zones.push((r.rect.intersect(ui.clip_rect()), d));
-                                    }
-                                    if r.clicked() {
-                                        actions.push(Action::Navigate(loc));
-                                    }
-                                    ui.label(RichText::new(" › ").weak());
-                                }
-                            });
-                        });
-                    })
-                    .response;
-                if resp.interact(Sense::click()).clicked() {
-                    tab.address_edit = Some(tab.loc.display());
-                }
-            }
-
-            // Filter / Suche
-            let instant_hint = tab.instant.as_ref().map(|d| match d.as_slice() {
-                [one] => format!("⚡ Laufwerk {one}: durchsuchen …"),
-                _ => "⚡ Alle Laufwerke durchsuchen …".to_string(),
-            });
-            let hint = if let Some(h) = &instant_hint { h.as_str() } else if tab.search.is_some() { "Suche läuft – Esc beendet" } else { "🔍 Filtern, Enter = Unterordner durchsuchen" };
-            let r = ui.add(
-                egui::TextEdit::singleline(&mut tab.filter)
-                    .id(egui::Id::unique(("filter", pane)))
-                    .hint_text(hint.to_string())
-                    .desired_width(filter_w),
-            );
-            let instant = tab.instant.is_some();
-            if self.focus_filter == Some(pane) {
-                self.focus_filter = None;
-                r.request_focus();
-            }
-            if r.changed() && instant {
-                actions.push(Action::InstantChanged);
-            } else if r.changed() && tab.search.is_none() {
-                let sh = self.settings.show_hidden;
-                self.panes[pane].tab_mut().rebuild_view(sh);
-            }
-            // In der Sofortsuche geht es nach Enter mit den Pfeiltasten in den Treffern weiter.
-            if r.lost_focus() && !instant && ui.input(|i| i.key_pressed(Key::Enter)) {
-                actions.push(Action::StartSearch);
-            }
-            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
-                actions.push(Action::ClearSearch);
-            }
+            self.address_bar(ui, pane, addr_w, actions, zones);
+            self.filter_field(ui, pane, filter_w, actions);
         });
-
-        // --- Dateiliste ---
-        let stroke = if dual && is_active {
-            egui::Stroke::new(1.5, if ui.visuals().dark_mode { theme::ACCENT } else { theme::ACCENT_LIGHT })
-        } else {
-            ui.visuals().widgets.noninteractive.bg_stroke
-        };
-        egui::Frame::new()
-            .fill(ui.visuals().extreme_bg_color)
-            .stroke(stroke)
-            .corner_radius(8)
-            .inner_margin(egui::Margin::symmetric(4, 2))
-            .show(ui, |ui| {
-                ui.set_min_size(ui.available_size().max(egui::Vec2::ZERO));
-                // Freie Fläche = aktueller Ordner; bei Suchtreffern wäre das mehrdeutig.
-                let tab = self.panes[pane].tab();
-                if let Some(d) = drop_dir(&tab.loc).filter(|_| tab.search.is_none()) {
-                    self.drop_zones.push((ui.max_rect(), d));
-                }
-                self.table_ui(ui, pane, &mut actions);
-            });
-
-        self.drop_zones.extend(zones);
-        for a in actions {
-            self.active = pane;
-            self.do_action(pane, a);
-        }
     }
 
     fn table_ui(&mut self, ui: &mut egui::Ui, pane: usize, actions: &mut Vec<Action>) {
@@ -2607,7 +2765,8 @@ impl ExplorerApp {
             return;
         }
 
-        let row_h = 24.0;
+        let glass = crate::glass::active();
+        let row_h = if glass { 30.0 } else { 24.0 };
         let scroll_to = if tab.scroll_to_cursor { tab.cursor } else { None };
         tab.scroll_to_cursor = false;
 
@@ -2646,7 +2805,7 @@ impl ExplorerApp {
         let mut widths_seen: Vec<f32> = Vec::new();
         let mut builder = TableBuilder::new(ui)
             .id_salt(("table", pane))
-            .striped(true)
+            .striped(!glass)
             .resizable(true)
             .sense(Sense::click_and_drag())
             .auto_shrink(false)
@@ -2790,7 +2949,7 @@ impl ExplorerApp {
                         if is_drives {
                             if let Some(free) = e.free {
                                 let used = if e.size > 0 { 1.0 - free as f32 / e.size as f32 } else { 0.0 };
-                                ui.add(egui::ProgressBar::new(used).desired_width(60.0).desired_height(6.0));
+                                ui.add(egui::ProgressBar::new(used).fill(theme::progress_fill(ui.visuals())).desired_width(60.0).desired_height(6.0));
                                 ui.label(RichText::new(format!("{} / {}", format_size(free), format_size(e.size))).small());
                             }
                         } else if !e.is_dir {
@@ -3116,9 +3275,11 @@ impl ExplorerApp {
             return;
         }
         let mut remove: Vec<u64> = Vec::new();
+        let glass = crate::glass::active();
         egui::Panel::bottom("jobs")
             .resizable(false)
-            .frame(egui::Frame::new().fill(ui.visuals().window_fill).inner_margin(egui::Margin::symmetric(10, 6)))
+            .show_separator_line(!glass)
+            .frame(egui::Frame::new().fill(if glass { crate::glass::white(9) } else { ui.visuals().window_fill }).inner_margin(egui::Margin::symmetric(10, 6)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.strong("Vorgänge");
@@ -3128,7 +3289,8 @@ impl ExplorerApp {
                         }
                     });
                 });
-                egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                // Mindesthöhe, sonst bliebe die Leiste so niedrig wie im ersten Bild.
+                egui::ScrollArea::vertical().max_height(220.0).min_scrolled_height(220.0).show(ui, |ui| {
                     for job in &self.jobs {
                         let total = job.total_bytes.load(Ordering::Relaxed);
                         let done = job.done_bytes.load(Ordering::Relaxed);
@@ -3201,7 +3363,7 @@ impl ExplorerApp {
                                 }
                             };
                             let w = (ui.available_width() - 170.0).max(100.0);
-                            ui.add(egui::ProgressBar::new(frac).desired_width(w).text(text).animate(phase == Phase::Running && !paused));
+                            ui.add(egui::ProgressBar::new(frac).fill(theme::progress_fill(ui.visuals())).desired_width(w).text(text).animate(phase == Phase::Running && !paused));
                             if job.is_finished() {
                                 if ui.small_button("🗙").on_hover_text("Entfernen").clicked() {
                                     remove.push(job.id);
@@ -3524,7 +3686,7 @@ impl ExplorerApp {
                                 let done = self.updater.done.load(Ordering::Relaxed);
                                 let total = self.updater.total.load(Ordering::Relaxed).max(1);
                                 ui.add(
-                                    egui::ProgressBar::new(done as f32 / total as f32)
+                                    egui::ProgressBar::new(done as f32 / total as f32).fill(theme::progress_fill(ui.visuals()))
                                         .text(format!("Lade herunter … {} von {}", format_size(done), format_size(total))),
                                 );
                             } else {
@@ -3584,11 +3746,15 @@ impl ExplorerApp {
 
     /// FerroFiles per UAC als Administrator neu starten und dieses Fenster schließen.
     fn restart_elevated(&mut self) {
+        self.restart(crate::elevate::restart_as_admin);
+    }
+
+    fn restart(&mut self, start: fn() -> Result<(), String>) {
         if self.jobs.iter().any(|j| !j.is_finished()) {
             self.toast("Bitte warten, bis die laufenden Vorgänge fertig sind");
             return;
         }
-        match crate::elevate::restart_as_admin() {
+        match start() {
             Ok(()) => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Err(e) => self.toast(e),
         }
@@ -3633,21 +3799,42 @@ impl ExplorerApp {
 
     fn settings_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_settings;
+        let mut restart = false;
         egui::Window::new("Einstellungen")
             .open(&mut open)
             .resizable(false)
             .collapsible(false)
+            .default_pos(if crate::glass::active() { ctx.content_rect().center() - egui::vec2(280.0, 170.0) } else { egui::pos2(12.0, 12.0) })
             .show(ctx, |ui| {
                 egui::Grid::new("settings_grid").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
                     ui.label("Design");
                     ui.horizontal(|ui| {
+                        use settings::Design;
+                        for (d, l) in [(Design::Classic, "Klassisch"), (Design::Glass, "Glas")] {
+                            if ui.selectable_label(self.settings.design == d, l).clicked() {
+                                self.settings.design = d;
+                            }
+                        }
+                        if (self.settings.design == Design::Glass) != crate::glass::active() && ui.button("Neu starten und anwenden").clicked() {
+                            restart = true;
+                        }
+                    });
+                    ui.end_row();
+                    if crate::glass::active() {
+                        ui.label("Deckkraft (%)");
+                        ui.add_enabled(self.blur, egui::Slider::new(&mut self.settings.glass_opacity, 20..=100))
+                            .on_disabled_hover_text("Den unscharfen Hintergrund gibt es erst ab Windows 11 (22H2).");
+                        ui.end_row();
+                    }
+                    ui.label("Hell oder dunkel");
+                    ui.add_enabled_ui(!crate::glass::active(), |ui| ui.horizontal(|ui| {
                         for (m, l) in [(ThemeMode::System, "System"), (ThemeMode::Dark, "Dunkel"), (ThemeMode::Light, "Hell")] {
                             if ui.selectable_label(self.settings.theme == m, l).clicked() {
                                 self.settings.theme = m;
                                 apply_theme_mode(ctx, m);
                             }
                         }
-                    });
+                    }));
                     ui.end_row();
                     ui.label("Parallele Kopier-Threads");
                     ui.add(egui::Slider::new(&mut self.settings.copy_threads, 1..=32))
@@ -3675,6 +3862,9 @@ impl ExplorerApp {
                 });
             });
         self.show_settings = open;
+        if restart {
+            self.restart(crate::elevate::restart_same);
+        }
     }
 
     fn toast_ui(&mut self, ctx: &egui::Context) {

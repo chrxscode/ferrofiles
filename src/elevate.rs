@@ -20,3 +20,13 @@ pub fn restart_as_admin() -> Result<(), String> {
     // Werte > 32 bedeuten Erfolg.
     if r.0 as isize > 32 { Ok(()) } else { Err("Start als Administrator abgebrochen".into()) }
 }
+
+/// Startet FerroFiles mit denselben Rechten neu; wartet ebenso auf diesen Prozess.
+pub fn restart_same() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    std::process::Command::new(exe)
+        .arg(format!("--wait-pid={}", std::process::id()))
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Neustart fehlgeschlagen: {e}"))
+}

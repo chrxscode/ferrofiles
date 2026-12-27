@@ -25,6 +25,19 @@ pub enum ThemeMode {
     Light,
 }
 
+/// Aussehen der Oberfläche; ein Wechsel gilt ab dem nächsten Start.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Design {
+    Classic,
+    Glass,
+}
+
+/// Design schon vor dem Öffnen des Fensters lesen, denn Durchsichtigkeit und
+/// Rahmen legt Windows beim Erstellen fest.
+pub fn saved_glass(state_file: &std::path::Path) -> bool {
+    std::fs::read_to_string(state_file).is_ok_and(|s| s.contains("design:Glass"))
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SortKey {
     Name,
@@ -37,6 +50,9 @@ pub enum SortKey {
 #[serde(default)]
 pub struct Settings {
     pub theme: ThemeMode,
+    pub design: Design,
+    /// Deckkraft des Glasdesigns in Prozent.
+    pub glass_opacity: u8,
     pub show_hidden: bool,
     pub dual_pane: bool,
     pub pinned: Vec<PathBuf>,
@@ -61,6 +77,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: ThemeMode::System,
+            design: Design::Classic,
+            glass_opacity: 72,
             show_hidden: false,
             dual_pane: false,
             pinned: Vec::new(),
@@ -75,5 +93,34 @@ impl Default for Settings {
             skipped_version: String::new(),
             ask_admin: true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `saved_glass` sucht im Text; ändert sich das Format, fällt es hier auf.
+    #[test]
+    fn design_is_found_before_start() {
+        struct Mem(String);
+        impl eframe::Storage for Mem {
+            fn get_string(&self, _: &str) -> Option<String> {
+                Some(self.0.clone())
+            }
+            fn set_string(&mut self, _: &str, v: String) {
+                self.0 = v;
+            }
+            fn remove_string(&mut self, _: &str) {}
+            fn flush(&mut self) {}
+        }
+        let f = std::env::temp_dir().join(format!("ferrofiles_design_{}", std::process::id()));
+        for (design, want) in [(Design::Classic, false), (Design::Glass, true)] {
+            let mut m = Mem(String::new());
+            eframe::set_value(&mut m, "settings", &Settings { design, ..Default::default() });
+            std::fs::write(&f, &m.0).unwrap();
+            assert_eq!(saved_glass(&f), want, "{}", m.0);
+        }
+        std::fs::remove_file(&f).unwrap();
     }
 }
