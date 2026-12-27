@@ -31,7 +31,7 @@ pub enum Location {
 impl Location {
     fn title(&self) -> String {
         match self {
-            Location::Drives => "Dieser PC".into(),
+            Location::Drives => t!("Dieser PC", "This PC").into(),
             Location::Dir(p) => p
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -48,7 +48,7 @@ impl Location {
 
     fn display(&self) -> String {
         match self {
-            Location::Drives => "Dieser PC".into(),
+            Location::Drives => t!("Dieser PC", "This PC").into(),
             Location::Dir(p) => p.to_string_lossy().into_owned(),
             Location::Zip { archive, inner } => {
                 if inner.is_empty() {
@@ -93,7 +93,7 @@ impl Location {
     /// Wandelt eine Benutzereingabe (Adresszeile) in einen Ort um.
     fn parse(input: &str) -> Option<Location> {
         let s = input.trim().trim_matches('"');
-        if s.is_empty() || s.eq_ignore_ascii_case("Dieser PC") {
+        if s.is_empty() || ["Dieser PC", "This PC"].iter().any(|n| s.eq_ignore_ascii_case(n)) {
             return Some(Location::Drives);
         }
         let expanded = expand_env(s);
@@ -496,6 +496,8 @@ pub struct ExplorerApp {
     /// Update-Dialog für die gefundene Version schon gezeigt?
     update_prompted: bool,
     restarting: bool,
+    #[cfg(debug_assertions)]
+    script: crate::script::Script,
 }
 
 // ---------------------------------------------------------------------------
@@ -508,6 +510,7 @@ impl ExplorerApp {
             .storage
             .and_then(|s| eframe::get_value(s, "settings"))
             .unwrap_or_default();
+        settings.language.apply();
         if crate::glass::active() {
             settings.design = settings::Design::Glass;
         }
@@ -576,6 +579,8 @@ impl ExplorerApp {
             updater: Default::default(),
             update_prompted: false,
             restarting: false,
+            #[cfg(debug_assertions)]
+            script: crate::script::Script::from_args(),
             blur: false,
             glass_clear: Default::default(),
             settings,
@@ -594,7 +599,7 @@ impl ExplorerApp {
             app.dialog = Some(Dialog::AskAdmin { dont_ask: false });
         }
         if crate::update::JUST_UPDATED.load(Ordering::SeqCst) {
-            app.toast(format!("FerroFiles wurde auf Version {} aktualisiert", env!("CARGO_PKG_VERSION")));
+            app.toast(tf!("FerroFiles wurde auf Version {} aktualisiert", "FerroFiles was updated to version {}", env!("CARGO_PKG_VERSION")));
         }
 
         let left: Vec<PathBuf> = app.settings.left_tabs.iter().filter(|p| p.is_dir()).cloned().collect();
@@ -797,6 +802,21 @@ impl ExplorerApp {
         }
     }
 
+    /// Übernimmt die gewählte Sprache. Typ, Datum und Laufwerksnamen stehen
+    /// fertig in den Listen und werden dafür neu gelesen.
+    fn switch_language(&mut self) {
+        self.settings.language.apply();
+        self.drives.0 = Instant::now() - Duration::from_secs(60);
+        for p in 0..2 {
+            for t in 0..self.panes[p].tabs.len() {
+                let tab = &self.panes[p].tabs[t];
+                if !tab.loading && (tab.search.is_none() || tab.instant.is_some()) {
+                    self.refresh(p, t);
+                }
+            }
+        }
+    }
+
     fn find_tab(&mut self, id: u64) -> Option<&mut Tab> {
         self.panes.iter_mut().flat_map(|p| p.tabs.iter_mut()).find(|t| t.id == id)
     }
@@ -952,9 +972,9 @@ impl ExplorerApp {
         let id = self.next_job_id();
         let kind = if mv { JobKind::Move } else { JobKind::Copy };
         let title = if sources.len() == 1 {
-            format!("{} „{}“ ➡ {}", kind.verb(), sources[0].file_name().unwrap_or_default().to_string_lossy(), dest.display())
+            tf!("{} „{}“ ➡ {}", "{} “{}” ➡ {}", kind.verb(), sources[0].file_name().unwrap_or_default().to_string_lossy(), dest.display())
         } else {
-            format!("{} {} Elemente ➡ {}", kind.verb(), sources.len(), dest.display())
+            tf!("{} {} Elemente ➡ {}", "{} {} items ➡ {}", kind.verb(), sources.len(), dest.display())
         };
         let job = Job::new(id, kind, title, Some(dest.clone()), self.ctx.clone());
         copy::spawn_copy(
@@ -973,12 +993,12 @@ impl ExplorerApp {
 
     fn start_extract(&mut self, archive: PathBuf, base: String, items: Vec<String>, dest: PathBuf) {
         let Some(index) = self.zip_cache.lock().unwrap().get(&archive).cloned() else {
-            self.toast("Archiv-Index nicht geladen.");
+            self.toast(t!("Archiv-Index nicht geladen.", "The archive has not been read yet."));
             return;
         };
         let id = self.next_job_id();
-        let title = format!(
-            "Entpacken aus „{}“ ➡ {}",
+        let title = tf!(
+            "Entpacken aus „{}“ ➡ {}", "Extract from “{}” ➡ {}",
             archive.file_name().unwrap_or_default().to_string_lossy(),
             dest.display()
         );
@@ -1001,7 +1021,7 @@ impl ExplorerApp {
             }
             U::OpenFile(p) => {
                 if let Err(e) = open::that_detached(&p) {
-                    self.toast(format!("Öffnen fehlgeschlagen: {e}"));
+                    self.toast(tf!("Öffnen fehlgeschlagen: {e}", "Could not open: {e}"));
                 }
             }
             U::CopyPath(t) => clipboard::set_text(&self.ctx, t),
@@ -1034,7 +1054,7 @@ impl ExplorerApp {
     fn start_delete(&mut self, paths: Vec<PathBuf>, permanent: bool) {
         let id = self.next_job_id();
         let kind = if permanent { JobKind::Delete } else { JobKind::Recycle };
-        let title = format!("{}: {} Element(e)", kind.verb(), paths.len());
+        let title = tf!("{}: {} Element(e)", "{}: {} item(s)", kind.verb(), paths.len());
         let job = Job::new(id, kind, title, None, self.ctx.clone());
         copy::spawn_delete(Arc::clone(&job), paths, permanent);
         self.jobs.push(job);
@@ -1042,7 +1062,7 @@ impl ExplorerApp {
 
     fn start_rename(&mut self, pairs: Vec<(PathBuf, PathBuf)>) {
         let id = self.next_job_id();
-        let job = Job::new(id, JobKind::Rename, format!("{} Elemente umbenennen", pairs.len()), None, self.ctx.clone());
+        let job = Job::new(id, JobKind::Rename, tf!("{} Elemente umbenennen", "Rename {} items", pairs.len()), None, self.ctx.clone());
         crate::rename::spawn(Arc::clone(&job), pairs);
         self.jobs.push(job);
     }
@@ -1058,16 +1078,16 @@ impl ExplorerApp {
     }
 
     fn undo_label(&self) -> Option<String> {
-        self.undo_steps.last().map(|s| format!("Rückgängig: {}", s.title))
+        self.undo_steps.last().map(|s| tf!("Rückgängig: {}", "Undo: {}", s.title))
     }
 
     fn undo(&mut self) {
         if self.jobs.iter().any(|j| !j.is_finished() || !self.jobs_finished_seen.contains(&j.id)) {
-            self.toast("Es läuft noch ein Vorgang – bitte abwarten oder abbrechen.");
+            self.toast(t!("Es läuft noch ein Vorgang – bitte abwarten oder abbrechen.", "An operation is still running. Wait for it or cancel it."));
             return;
         }
         let Some(title) = self.undo_label() else {
-            self.toast("Nichts rückgängig zu machen.");
+            self.toast(t!("Nichts rückgängig zu machen.", "Nothing to undo."));
             return;
         };
         let Some(step) = self.undo_steps.pop() else { return };
@@ -1119,7 +1139,7 @@ impl ExplorerApp {
             }
             (_, Some((src, cut))) => (src, cut),
             (None, None) => {
-                self.toast("Zwischenablage ist leer.");
+                self.toast(t!("Zwischenablage ist leer.", "The clipboard is empty."));
                 return;
             }
         };
@@ -1152,7 +1172,7 @@ impl ExplorerApp {
                                         let _ = open::that_detached(p);
                                     }
                                     Err(err) => {
-                                        let _ = tx.send(AppMsg::Toast(format!("Öffnen fehlgeschlagen: {err}")));
+                                        let _ = tx.send(AppMsg::Toast(tf!("Öffnen fehlgeschlagen: {err}", "Could not open: {err}")));
                                     }
                                 });
                             }
@@ -1164,7 +1184,7 @@ impl ExplorerApp {
                         } else if fsutil::is_zip(&e.name) && !matches!(fsutil::extension_lower(&e.name).as_str(), "docx" | "xlsx" | "pptx") {
                             self.navigate(pane, Location::Zip { archive: e.path.clone(), inner: String::new() });
                         } else if let Err(err) = open::that_detached(&e.path) {
-                            self.toast(format!("Öffnen fehlgeschlagen: {err}"));
+                            self.toast(tf!("Öffnen fehlgeschlagen: {err}", "Could not open: {err}"));
                         }
                     }
                 }
@@ -1191,12 +1211,12 @@ impl ExplorerApp {
                         ClipSource::Zip { items, .. } => items.len(),
                     };
                     self.clip = Some(Clip { source: src, cut: cut && matches!(self.panes[pane].tab().loc, Location::Dir(_)) });
-                    self.toast(format!("{n} Element(e) {}", if cut { "ausgeschnitten" } else { "kopiert" }));
+                    self.toast(if cut { tf!("{n} Element(e) ausgeschnitten", "{n} item(s) cut") } else { tf!("{n} Element(e) kopiert", "{n} item(s) copied") });
                 }
             }
             Action::Paste => {
                 let Some(dest) = self.panes[pane].tab().loc.fs_dir().map(Path::to_path_buf) else {
-                    self.toast("Hier kann nicht eingefügt werden.");
+                    self.toast(t!("Hier kann nicht eingefügt werden.", "You can’t paste here."));
                     return;
                 };
                 self.paste_into(dest);
@@ -1204,7 +1224,7 @@ impl ExplorerApp {
             Action::CopyToOther | Action::MoveToOther => {
                 let mv = matches!(action, Action::MoveToOther);
                 let Some(dest) = self.panes[other].tab().loc.fs_dir().map(Path::to_path_buf) else {
-                    self.toast("Ziel-Spalte ist kein Ordner.");
+                    self.toast(t!("Ziel-Spalte ist kein Ordner.", "The other pane is not showing a folder."));
                     return;
                 };
                 if let Some(src) = self.clip_source(pane) {
@@ -1250,7 +1270,7 @@ impl ExplorerApp {
                     if !new_name.is_empty() && new_name != e.name {
                         let to = e.path.with_file_name(&new_name);
                         let from = e.path.clone();
-                        let title = format!("Umbenennen „{}“ ➡ „{new_name}“", e.name);
+                        let title = tf!("Umbenennen „{}“ ➡ „{new_name}“", "Rename “{}” ➡ “{new_name}”", e.name);
                         // Nie eine vorhandene Datei gleichen Namens ersetzen.
                         let probe = Job::new(0, JobKind::Move, String::new(), None, self.ctx.clone());
                         match copy::move_no_replace(&probe, &from, &to, 0) {
@@ -1260,14 +1280,14 @@ impl ExplorerApp {
                                 self.load(pane, t);
                                 self.push_undo(title, vec![crate::undo::Op::Moved { from, to, size: 0 }]);
                             }
-                            Err(err) => self.toast(format!("Umbenennen fehlgeschlagen: {err}")),
+                            Err(err) => self.toast(tf!("Umbenennen fehlgeschlagen: {err}", "Could not rename: {err}")),
                         }
                     }
                 }
             }
             Action::NewFolder => {
                 if self.panes[pane].tab().loc.fs_dir().is_some() {
-                    self.dialog = Some(Dialog::NewFolder { pane, name: "Neuer Ordner".into() });
+                    self.dialog = Some(Dialog::NewFolder { pane, name: t!("Neuer Ordner", "New folder").into() });
                 }
             }
             Action::Refresh => {
@@ -1286,7 +1306,7 @@ impl ExplorerApp {
                 let paths: Vec<String> = tab.selected_entries().iter().map(|e| e.path.to_string_lossy().into_owned()).collect();
                 let text = if paths.is_empty() { tab.loc.display() } else { paths.join("\r\n") };
                 clipboard::set_text(&self.ctx, text);
-                self.toast("Pfad kopiert");
+                self.toast(t!("Pfad kopiert", "Path copied"));
             }
             Action::Pin(p) => {
                 if !self.settings.pinned.contains(&p) {
@@ -1319,7 +1339,7 @@ impl ExplorerApp {
                                 self.zip_cache.lock().unwrap().insert(z.clone(), Arc::new(i));
                             }
                             Err(e) => {
-                                self.toast(format!("Archiv: {e}"));
+                                self.toast(tf!("Archiv: {e}", "Archive: {e}"));
                                 continue;
                             }
                         }
@@ -1351,7 +1371,7 @@ impl ExplorerApp {
                 let tab = self.panes[pane].tab_mut();
                 let q = tab.filter.trim().to_string();
                 let Some(root) = tab.loc.fs_dir().map(Path::to_path_buf) else {
-                    self.toast("Rekursive Suche nur in Ordnern möglich.");
+                    self.toast(t!("Rekursive Suche nur in Ordnern möglich.", "Subfolders can only be searched from inside a folder."));
                     return;
                 };
                 if q.is_empty() {
@@ -1380,7 +1400,7 @@ impl ExplorerApp {
             }
             Action::ToggleInstant => {
                 if self.usage[pane].is_some() {
-                    self.toast("Bitte zuerst die Speicheranalyse schließen.");
+                    self.toast(t!("Bitte zuerst die Speicheranalyse schließen.", "Close the storage analysis first."));
                     return;
                 }
                 if self.panes[pane].tab().instant.is_some() {
@@ -1403,7 +1423,7 @@ impl ExplorerApp {
                     Location::Zip { .. } => Vec::new(),
                 };
                 let Some(&first) = drives.first() else {
-                    self.toast("Die Sofortsuche geht nur auf lokalen NTFS-Laufwerken. Hier hilft: Text eingeben und Enter.");
+                    self.toast(t!("Die Sofortsuche geht nur auf lokalen NTFS-Laufwerken. Hier hilft: Text eingeben und Enter.", "Instant search only works on local NTFS drives. Here you can type some text and press Enter instead."));
                     return;
                 };
                 if matches!(self.panes[pane].tab().loc, Location::Drives) {
@@ -1674,12 +1694,12 @@ fn open_with(path: &Path) {
 fn quick_access() -> Vec<(&'static str, &'static str, Option<PathBuf>)> {
     vec![
         ("🖥", "Desktop", dirs::desktop_dir()),
-        ("🗐", "Dokumente", dirs::document_dir()),
+        ("🗐", t!("Dokumente", "Documents"), dirs::document_dir()),
         ("⬇", "Downloads", dirs::download_dir()),
-        ("🖼", "Bilder", dirs::picture_dir()),
-        ("🎵", "Musik", dirs::audio_dir()),
+        ("🖼", t!("Bilder", "Pictures"), dirs::picture_dir()),
+        ("🎵", t!("Musik", "Music"), dirs::audio_dir()),
         ("🎞", "Videos", dirs::video_dir()),
-        ("🏠", "Benutzer", dirs::home_dir()),
+        ("🏠", t!("Benutzer", "Home"), dirs::home_dir()),
     ]
 }
 
@@ -1719,6 +1739,11 @@ impl eframe::App for ExplorerApp {
         self.settings.left_tabs = tabs_of(&self.panes[0]);
         self.settings.right_tabs = tabs_of(&self.panes[1]);
         eframe::set_value(storage, "settings", &self.settings);
+    }
+
+    #[cfg(debug_assertions)]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.script.tick(ctx, raw);
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -1832,7 +1857,7 @@ impl ExplorerApp {
         match out {
             Outcome::Dismissed => {}
             Outcome::Done => self.refresh_visible(),
-            Outcome::Failed(e) => self.toast(format!("Windows-Menü: {e}")),
+            Outcome::Failed(e) => self.toast(tf!("Windows-Menü: {e}", "Windows menu: {e}")),
             Outcome::Verb(v) => match (v.as_str(), target) {
                 ("cut", _) => self.do_action(pane, Action::Cut),
                 ("copy", _) => self.do_action(pane, Action::Copy),
@@ -1853,7 +1878,7 @@ impl ExplorerApp {
         match self.drop_zone(ctx) {
             // Aus anderen Programmen: kopieren, mit Umschalt verschieben.
             Some((_, dest)) => self.start_copy(dropped, dest, crate::dragdrop::modifiers().1),
-            None => self.toast("Hier kann nichts abgelegt werden."),
+            None => self.toast(t!("Hier kann nichts abgelegt werden.", "Nothing can be dropped here.")),
         }
     }
 
@@ -1898,7 +1923,7 @@ impl ExplorerApp {
 
         // (Verb, Anzahl) für das Schildchen an der Maus; Verb fehlt = geht nicht.
         let (verb, n) = match self.drag.as_ref().map(|d| d.source.clone()) {
-            None => (zone.is_some().then_some(if shift { "Verschieben" } else { "Kopieren" }), external),
+            None => (zone.is_some().then_some(if shift { t!("Verschieben", "Move") } else { t!("Kopieren", "Copy") }), external),
             Some(source) => {
                 if ctx.input(|i| i.key_pressed(Key::Escape)) {
                     self.drag = None;
@@ -1925,22 +1950,22 @@ impl ExplorerApp {
                 }
                 let verb = match (&source, mv) {
                     (_, None) => None,
-                    (ClipSource::Zip { .. }, _) => Some("Entpacken"),
-                    (_, Some(true)) => Some("Verschieben"),
-                    (_, Some(false)) => Some("Kopieren"),
+                    (ClipSource::Zip { .. }, _) => Some(t!("Entpacken", "Extract")),
+                    (_, Some(true)) => Some(t!("Verschieben", "Move")),
+                    (_, Some(false)) => Some(t!("Kopieren", "Copy")),
                 };
                 (verb, n)
             }
         };
         let Some(pos) = pos else { return };
-        let what = if n == 1 { "1 Element".to_string() } else { format!("{n} Elemente") };
+        let what = if n == 1 { t!("1 Element", "1 item").to_string() } else { tf!("{n} Elemente", "{n} items") };
         let accent = if ctx.global_style().visuals.dark_mode { theme::ACCENT } else { theme::ACCENT_LIGHT };
         let text = match (verb, &zone) {
             (Some(v), Some((rect, dest))) => {
                 let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop_target")));
                 p.rect(rect.shrink(1.0), 4.0, accent.gamma_multiply(0.15), egui::Stroke::new(2.0, accent), egui::StrokeKind::Inside);
                 let name = dest.file_name().map_or_else(|| dest.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
-                format!("{v} nach „{name}“ ({what})")
+                tf!("{v} nach „{name}“ ({what})", "{v} to “{name}” ({what})")
             }
             _ => what,
         };
@@ -2032,7 +2057,7 @@ impl ExplorerApp {
         }
         // Wird ein Eintrag z. B. durch den Filter ausgeblendet, kopieren wir ihn trotzdem nicht.
         if n == 0 {
-            self.toast("Nichts zu kopieren – diese Seite hat nichts Fehlendes oder Neueres.");
+            self.toast(t!("Nichts zu kopieren – diese Seite hat nichts Fehlendes oder Neueres.", "Nothing to copy. This side has nothing missing or newer."));
             return;
         }
         // Beim Angleichen nie Neueres überschreiben – und ohne Rückfrage.
@@ -2055,11 +2080,11 @@ impl ExplorerApp {
                 let narrow = ui.available_width() < 1250.0;
                 let bar = |ui: &mut egui::Ui| {
                     use crate::compare::CmpState as S;
-                    ui.strong("Vergleich");
+                    ui.strong(t!("Vergleich", "Compare"));
                     ui.separator();
                     let Some(c) = &self.compare else {
                         ui.spinner();
-                        ui.label("Warte auf beide Ordner …");
+                        ui.label(t!("Warte auf beide Ordner …", "Waiting for both folders …"));
                         return;
                     };
                     let chip = |ui: &mut egui::Ui, st: S, text: String| {
@@ -2069,41 +2094,41 @@ impl ExplorerApp {
                         RichText::new(text).append_to(&mut job, ui.style(), egui::FontSelection::Default, Align::Center);
                         ui.add(egui::Label::new(job).extend());
                     };
-                    for (side, name) in [(0usize, "Links"), (1usize, "Rechts")] {
+                    for (side, name) in [(0usize, t!("Links", "Left")), (1usize, t!("Rechts", "Right"))] {
                         let k = c.counts[side];
                         ui.label(RichText::new(format!("{name}:")).strong());
-                        chip(ui, S::OnlyHere, format!("{} fehlen drüben", k.only_here));
-                        chip(ui, S::Newer, format!("{} neuer", k.newer));
-                        chip(ui, S::Older, format!("{} älter", k.older));
+                        chip(ui, S::OnlyHere, tf!("{} fehlen drüben", "{} only here", k.only_here));
+                        chip(ui, S::Newer, tf!("{} neuer", "{} newer", k.newer));
+                        chip(ui, S::Older, tf!("{} älter", "{} older", k.older));
                         if k.diff > 0 {
-                            chip(ui, S::DiffSize, format!("{} abweichend", k.diff));
+                            chip(ui, S::DiffSize, tf!("{} abweichend", "{} different", k.diff));
                         }
                         ui.separator();
                     }
                     let (l, r) = (c.counts[0], c.counts[1]);
                     if l.dirs_differ > 0 {
-                        chip(ui, S::DirDiffers, format!("{} Ordner mit anderem Inhalt", l.dirs_differ));
+                        chip(ui, S::DirDiffers, tf!("{} Ordner mit anderem Inhalt", "{} folders with different contents", l.dirs_differ));
                     }
                     if c.pending > 0 {
                         ui.spinner();
-                        ui.label(format!("Unterordner: {} geprüft", c.scanned.load(Ordering::Relaxed)))
-                            .on_hover_text(format!("{} gemeinsame Ordner werden noch verglichen", c.pending));
+                        ui.label(tf!("Unterordner: {} geprüft", "Subfolders: {} checked", c.scanned.load(Ordering::Relaxed)))
+                            .on_hover_text(tf!("{} gemeinsame Ordner werden noch verglichen", "{} shared folders are still being compared", c.pending));
                     }
                     let l_give = l.only_here + l.newer + l.dirs_give;
                     let r_give = r.only_here + r.newer + r.dirs_give;
                     if c.pending == 0 && l.only_here + l.newer + l.diff + r.only_here + r.newer + r.older + r.diff + l.older + l.dirs_differ == 0 {
-                        ui.label(RichText::new("✔ Beide Ordner sind gleich").color(crate::compare::CmpState::OnlyHere.color(dark).unwrap_or_default()));
+                        ui.label(RichText::new(t!("✔ Beide Ordner sind gleich", "✔ Both folders are identical")).color(crate::compare::CmpState::OnlyHere.color(dark).unwrap_or_default()));
                     }
                     let mut button = |ui: &mut egui::Ui, which: usize| match which {
                         0 => {
-                            if ui.button("🗙").on_hover_text("Vergleich beenden").clicked() {
+                            if ui.button("🗙").on_hover_text(t!("Vergleich beenden", "Stop comparing")).clicked() {
                                 close = true;
                             }
                         }
                         1 => {
                             if ui
-                                .add_enabled(r_give > 0, egui::Button::new(format!("⬅ {r_give} nach links")))
-                                .on_hover_text("Fehlende und neuere Einträge (auch in Unterordnern) von rechts nach links kopieren. Neuere Dateien im Ziel werden nie überschrieben.")
+                                .add_enabled(r_give > 0, egui::Button::new(tf!("⬅ {r_give} nach links", "⬅ {r_give} to the left")))
+                                .on_hover_text(t!("Fehlende und neuere Einträge (auch in Unterordnern) von rechts nach links kopieren. Neuere Dateien im Ziel werden nie überschrieben.", "Copy missing and newer items (including subfolders) from right to left. Newer files at the destination are never overwritten."))
                                 .clicked()
                             {
                                 sync = Some(1);
@@ -2111,8 +2136,8 @@ impl ExplorerApp {
                         }
                         _ => {
                             if ui
-                                .add_enabled(l_give > 0, egui::Button::new(format!("{l_give} nach rechts ➡")))
-                                .on_hover_text("Fehlende und neuere Einträge (auch in Unterordnern) von links nach rechts kopieren. Neuere Dateien im Ziel werden nie überschrieben.")
+                                .add_enabled(l_give > 0, egui::Button::new(tf!("{l_give} nach rechts ➡", "{l_give} to the right ➡")))
+                                .on_hover_text(t!("Fehlende und neuere Einträge (auch in Unterordnern) von links nach rechts kopieren. Neuere Dateien im Ziel werden nie überschrieben.", "Copy missing and newer items (including subfolders) from left to right. Newer files at the destination are never overwritten."))
                                 .clicked()
                             {
                                 sync = Some(0);
@@ -2171,7 +2196,7 @@ impl ExplorerApp {
         } else if let Some(p) = self.usage_target() {
             self.do_action(self.active, Action::AnalyzeUsage(p));
         } else {
-            self.toast("Bitte einen Ordner öffnen oder ein Laufwerk auswählen.");
+            self.toast(t!("Bitte einen Ordner öffnen oder ein Laufwerk auswählen.", "Open a folder or select a drive first."));
         }
     }
 
@@ -2201,20 +2226,20 @@ impl ExplorerApp {
                     }
                     ui.label(RichText::new("FerroFiles").strong().size(15.0).color(accent));
                     ui.separator();
-                    if ui.button("➕ Tab").on_hover_text("Neuer Tab (Strg+T)").clicked() {
+                    if ui.button("➕ Tab").on_hover_text(t!("Neuer Tab (Strg+T)", "New tab (Ctrl+T)")).clicked() {
                         let loc = self.panes[self.active].tab().loc.clone();
                         self.add_tab(self.active, loc);
                     }
                     if ui
-                        .selectable_label(self.settings.dual_pane, "↔ Zweispaltig")
-                        .on_hover_text("Zwei Ordner nebeneinander. F5 kopiert, F6 verschiebt in die andere Spalte, Tab wechselt.")
+                        .selectable_label(self.settings.dual_pane, t!("↔ Zweispaltig", "↔ Dual pane"))
+                        .on_hover_text(t!("Zwei Ordner nebeneinander. F5 kopiert, F6 verschiebt in die andere Spalte, Tab wechselt.", "Two folders side by side. F5 copies and F6 moves to the other pane, Tab switches panes."))
                         .clicked()
                     {
                         self.toggle_dual();
                     }
                     if ui
-                        .selectable_label(self.compare_on, "⚖ Vergleichen")
-                        .on_hover_text("Beide Spalten vergleichen: grün = fehlt drüben, orange = neuer, rot = älter, lila = andere Größe")
+                        .selectable_label(self.compare_on, t!("⚖ Vergleichen", "⚖ Compare"))
+                        .on_hover_text(t!("Beide Spalten vergleichen: grün = fehlt drüben, orange = neuer, rot = älter, lila = andere Größe", "Compare both panes: green = only here, orange = newer, red = older, purple = different size"))
                         .clicked()
                     {
                         self.toggle_compare();
@@ -2222,61 +2247,61 @@ impl ExplorerApp {
                     let undo_tip = self.undo_label();
                     if ui
                         .add_enabled(undo_tip.is_some(), egui::Button::new("⮪"))
-                        .on_hover_text(format!("{} (Strg+Z)", undo_tip.as_deref().unwrap_or_default()))
-                        .on_disabled_hover_text("Nichts rückgängig zu machen (Strg+Z)")
+                        .on_hover_text(tf!("{} (Strg+Z)", "{} (Ctrl+Z)", undo_tip.as_deref().unwrap_or_default()))
+                        .on_disabled_hover_text(t!("Nichts rückgängig zu machen (Strg+Z)", "Nothing to undo (Ctrl+Z)"))
                         .clicked()
                     {
                         self.undo();
                     }
                     if ui
-                        .selectable_label(self.panes[self.active].tab().instant.is_some(), "⚡ Sofortsuche")
-                        .on_hover_text("Ganzes Laufwerk beim Tippen durchsuchen (Strg+Umschalt+F), braucht Adminrechte")
+                        .selectable_label(self.panes[self.active].tab().instant.is_some(), t!("⚡ Sofortsuche", "⚡ Instant search"))
+                        .on_hover_text(t!("Ganzes Laufwerk beim Tippen durchsuchen (Strg+Umschalt+F), braucht Adminrechte", "Search the whole drive as you type (Ctrl+Shift+F), needs administrator rights"))
                         .clicked()
                     {
                         self.do_action(self.active, Action::ToggleInstant);
                     }
                     let usage_open = self.usage[self.active].is_some();
                     if ui
-                        .selectable_label(usage_open, "📊 Speicher")
-                        .on_hover_text("Speicherbelegung des aktuellen Ordners/Laufwerks analysieren und aufräumen (wie TreeSize)")
+                        .selectable_label(usage_open, t!("📊 Speicher", "📊 Storage"))
+                        .on_hover_text(t!("Speicherbelegung des aktuellen Ordners/Laufwerks analysieren und aufräumen (wie TreeSize)", "See what takes up space in the current folder or drive and clean up (like TreeSize)"))
                         .clicked()
                     {
                         self.toggle_usage();
                     }
-                    if ui.selectable_label(self.settings.sidebar_visible, "☰ Seitenleiste").clicked() {
+                    if ui.selectable_label(self.settings.sidebar_visible, t!("☰ Seitenleiste", "☰ Sidebar")).clicked() {
                         self.settings.sidebar_visible = !self.settings.sidebar_visible;
                     }
                     if ui
-                        .selectable_label(self.settings.preview_visible, "🖼 Vorschau")
-                        .on_hover_text("Bilder, Texte, PDFs und Videos rechts anzeigen (Alt+P)")
+                        .selectable_label(self.settings.preview_visible, t!("🖼 Vorschau", "🖼 Preview"))
+                        .on_hover_text(t!("Bilder, Texte, PDFs und Videos rechts anzeigen (Alt+P)", "Show pictures, text, PDFs and videos on the right (Alt+P)"))
                         .clicked()
                     {
                         self.settings.preview_visible = !self.settings.preview_visible;
                     }
                     if ui
-                        .selectable_label(self.settings.show_hidden, "👁 Versteckte")
-                        .on_hover_text("Versteckte und Systemdateien anzeigen")
+                        .selectable_label(self.settings.show_hidden, t!("👁 Versteckte", "👁 Hidden"))
+                        .on_hover_text(t!("Versteckte und Systemdateien anzeigen", "Show hidden and system files"))
                         .clicked()
                     {
                         self.toggle_hidden();
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("ℹ").on_hover_text("Über FerroFiles").clicked() {
+                        if ui.button("ℹ").on_hover_text(t!("Über FerroFiles", "About FerroFiles")).clicked() {
                             self.dialog = Some(Dialog::About);
                         }
                         if let crate::update::State::Available(r) | crate::update::State::Downloading(r) = self.updater.state() {
                             let b = egui::Button::new(RichText::new(format!("⬆ Update {}", r.version)).color(Color32::WHITE)).fill(accent);
-                            if ui.add(b).on_hover_text("Neue Version verfügbar").clicked() {
+                            if ui.add(b).on_hover_text(t!("Neue Version verfügbar", "New version available")).clicked() {
                                 self.dialog = Some(Dialog::Update);
                             }
                         }
-                        if ui.button("⚙").on_hover_text("Einstellungen").clicked() {
+                        if ui.button("⚙").on_hover_text(t!("Einstellungen", "Settings")).clicked() {
                             self.show_settings = !self.show_settings;
                         }
                         let (icon, next, tip) = match self.settings.theme {
-                            ThemeMode::System => ("🖥", ThemeMode::Dark, "Design: System (klicken für Dunkel)"),
-                            ThemeMode::Dark => ("🌙", ThemeMode::Light, "Design: Dunkel (klicken für Hell)"),
-                            ThemeMode::Light => ("☀", ThemeMode::System, "Design: Hell (klicken für System)"),
+                            ThemeMode::System => ("🖥", ThemeMode::Dark, t!("Design: System (klicken für Dunkel)", "Theme: system (click for dark)")),
+                            ThemeMode::Dark => ("🌙", ThemeMode::Light, t!("Design: Dunkel (klicken für Hell)", "Theme: dark (click for light)")),
+                            ThemeMode::Light => ("☀", ThemeMode::System, t!("Design: Hell (klicken für System)", "Theme: light (click for system)")),
                         };
                         if ui.button(icon).on_hover_text(tip).clicked() {
                             self.settings.theme = next;
@@ -2287,7 +2312,7 @@ impl ExplorerApp {
                         }
                         if crate::elevate::is_admin() {
                             ui.label(RichText::new("🛡 ADMIN").small().color(theme::YELLOW))
-                                .on_hover_text("FerroFiles läuft mit Administratorrechten");
+                                .on_hover_text(t!("FerroFiles läuft mit Administratorrechten", "FerroFiles is running as administrator"));
                         }
                     });
                 });
@@ -2338,7 +2363,7 @@ impl ExplorerApp {
                 if glass {
                     egui::Panel::bottom("glass_settings").show_separator_line(false).frame(egui::Frame::new()).show(ui, |ui| {
                         let w = ui.available_width();
-                        open_settings = crate::glass::item(ui, crate::glass::Icon::Gear, "Einstellungen", false, Some(w), 0.0).clicked();
+                        open_settings = crate::glass::item(ui, crate::glass::Icon::Gear, t!("Einstellungen", "Settings"), false, Some(w), 0.0).clicked();
                     });
                 }
                 egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -2382,7 +2407,7 @@ impl ExplorerApp {
                         }
                         r
                     };
-                    head(ui, "SCHNELLZUGRIFF", "Schnellzugriff");
+                    head(ui, t!("SCHNELLZUGRIFF", "QUICK ACCESS"), t!("Schnellzugriff", "Quick access"));
                     for (icon, label, path) in quick_access() {
                         if let Some(p) = path {
                             let tex = self.icons.by_path(&ctx, &p);
@@ -2391,13 +2416,13 @@ impl ExplorerApp {
                     }
                     if !self.settings.pinned.is_empty() {
                         ui.add_space(8.0);
-                        head(ui, "ANGEHEFTET", "Angeheftet");
+                        head(ui, t!("ANGEHEFTET", "PINNED"), t!("Angeheftet", "Pinned"));
                         for p in self.settings.pinned.clone() {
                             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().into_owned());
                             let tex = self.icons.by_path(&ctx, &p).or_else(|| self.icons.folder(&ctx));
                             let r = item(ui, tex, "📌", &name, Location::Dir(p.clone())).on_hover_text(p.to_string_lossy());
                             r.context_menu(|ui| {
-                                if ui.button("Lösen").clicked() {
+                                if ui.button(t!("Lösen", "Unpin")).clicked() {
                                     unpin = Some(p.clone());
                                     ui.close();
                                 }
@@ -2405,16 +2430,16 @@ impl ExplorerApp {
                         }
                     }
                     ui.add_space(8.0);
-                    head(ui, "DIESER PC", "Laufwerke");
+                    head(ui, t!("DIESER PC", "THIS PC"), t!("Laufwerke", "Drives"));
                     let pc = self.icons.by_path(&ctx, Path::new("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"));
-                    item(ui, pc, "💻", "Dieser PC", Location::Drives);
+                    item(ui, pc, "💻", t!("Dieser PC", "This PC"), Location::Drives);
                     for d in &self.drives.1 {
                         let letter = d.root.to_string_lossy().trim_end_matches('\\').to_string();
-                        let icon = if d.kind == "Netzlaufwerk" { "🖧" } else { "🖴" };
+                        let icon = if ["Netzlaufwerk", "Network drive"].contains(&d.kind) { "🖧" } else { "🖴" };
                         let tex = self.icons.by_path(&ctx, &d.root);
                         let r = item(ui, tex, icon, &format!("{} ({letter})", d.label), Location::Dir(d.root.clone()));
                         r.context_menu(|ui| {
-                            if ui.button("📊 Speicherbelegung analysieren").clicked() {
+                            if ui.button(t!("📊 Speicherbelegung analysieren", "📊 Analyze storage")).clicked() {
                                 analyze = Some(d.root.clone());
                                 ui.close();
                             }
@@ -2431,7 +2456,7 @@ impl ExplorerApp {
                             });
                             ui.horizontal(|ui| {
                                 ui.add_space(26.0);
-                                let text = RichText::new(format!("{} frei von {}", format_size(d.free), format_size(d.total))).weak();
+                                let text = RichText::new(tf!("{} frei von {}", "{} free of {}", format_size(d.free), format_size(d.total))).weak();
                                 ui.label(if glass { text.size(11.0) } else { text.small() });
                             });
                         }
@@ -2465,16 +2490,16 @@ impl ExplorerApp {
                 ui.horizontal(|ui| {
                     let tab = self.panes[self.active].tab();
                     let (n, size) = tab.selection_count();
-                    ui.label(format!("{} Elemente", tab.view.len()));
+                    ui.label(tf!("{} Elemente", "{} items", tab.view.len()));
                     if n > 0 {
                         ui.separator();
-                        ui.label(format!("{n} ausgewählt ({})", format_size(size)));
+                        ui.label(tf!("{n} ausgewählt ({})", "{n} selected ({})", format_size(size)));
                     }
                     let reading = self.instant.as_ref().map_or(0, |e| e.reading.load(Ordering::Relaxed));
                     if tab.instant.is_some() && reading > 0 {
                         ui.separator();
                         ui.spinner();
-                        ui.label(format!("Dateiverzeichnis wird eingelesen … {}", crate::instant::thousands(reading)));
+                        ui.label(tf!("Dateiverzeichnis wird eingelesen … {}", "Reading the file index … {}", crate::instant::thousands(reading)));
                     } else if let (Some(_), Some(s)) = (&tab.instant, &tab.search) {
                         if let Some(note) = &s.note {
                             ui.separator();
@@ -2484,19 +2509,19 @@ impl ExplorerApp {
                         ui.separator();
                         let dirs = s.handle.scanned_dirs.load(Ordering::Relaxed);
                         if let Some(took) = s.done {
-                            ui.label(format!("Suche „{}“ fertig: {dirs} Ordner in {:.1} s", s.query, took.as_secs_f32()));
+                            ui.label(tf!("Suche „{}“ fertig: {dirs} Ordner in {:.1} s", "Search for “{}” finished: {dirs} folders in {:.1} s", s.query, took.as_secs_f32()));
                         } else {
                             ui.spinner();
-                            ui.label(format!("Suche „{}“ … {dirs} Ordner", s.query));
+                            ui.label(tf!("Suche „{}“ … {dirs} Ordner", "Searching for “{}” … {dirs} folders", s.query));
                         }
                     } else if tab.last_load > Duration::ZERO && !tab.loading {
                         ui.separator();
-                        ui.label(RichText::new(format!("geladen in {} ms", tab.last_load.as_millis())).weak());
+                        ui.label(RichText::new(tf!("geladen in {} ms", "loaded in {} ms", tab.last_load.as_millis())).weak());
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if let Some(d) = tab.loc.fs_dir() {
                             if let Some((free, total)) = fsutil::disk_space(d) {
-                                ui.label(format!("{} frei von {}", format_size(free), format_size(total)));
+                                ui.label(tf!("{} frei von {}", "{} free of {}", format_size(free), format_size(total)));
                             }
                         }
                     });
@@ -2565,10 +2590,10 @@ impl ExplorerApp {
         let tab = self.panes[pane].tab_mut();
         // Filter / Suche
         let instant_hint = tab.instant.as_ref().map(|d| match d.as_slice() {
-            [one] => format!("⚡ Laufwerk {one}: durchsuchen …"),
-            _ => "⚡ Alle Laufwerke durchsuchen …".to_string(),
+            [one] => tf!("⚡ Laufwerk {one}: durchsuchen …", "⚡ Search drive {one}: …"),
+            _ => t!("⚡ Alle Laufwerke durchsuchen …", "⚡ Search all drives …").to_string(),
         });
-        let hint = if let Some(h) = &instant_hint { h.as_str() } else if tab.search.is_some() { "Suche läuft – Esc beendet" } else { "🔍 Filtern, Enter = Unterordner durchsuchen" };
+        let hint = if let Some(h) = &instant_hint { h.as_str() } else if tab.search.is_some() { t!("Suche läuft – Esc beendet", "Searching. Press Esc to stop") } else { t!("🔍 Filtern, Enter = Unterordner durchsuchen", "🔍 Filter, Enter = search subfolders") };
         let glass = crate::glass::active();
         let big = glass && tab.instant.is_some();
         let hint = if glass { hint.trim_start_matches(['⚡', '🔍', ' ']) } else { hint };
@@ -2696,13 +2721,13 @@ impl ExplorerApp {
                             close = Some(i);
                         }
                         r.on_hover_text(t.loc.display());
-                        if sel && n > 1 && ui.small_button("🗙").on_hover_text("Tab schließen (Strg+W)").clicked() {
+                        if sel && n > 1 && ui.small_button("🗙").on_hover_text(t!("Tab schließen (Strg+W)", "Close tab (Ctrl+W)")).clicked() {
                             close = Some(i);
                         }
                     }
                 });
             });
-            if ui.small_button("➕").on_hover_text("Neuer Tab").clicked() {
+            if ui.small_button("➕").on_hover_text(t!("Neuer Tab", "New tab")).clicked() {
                 actions.push(Action::OpenNewTab(self.panes[pane].tab().loc.clone()));
             }
             if let Some(i) = activate {
@@ -2719,16 +2744,16 @@ impl ExplorerApp {
         // --- Navigationszeile ---
         ui.horizontal(|ui| {
             let tab = self.panes[pane].tab();
-            if ui.add_enabled(!tab.back.is_empty(), egui::Button::new("⬅")).on_hover_text("Zurück (Alt+Pfeil links)").clicked() {
+            if ui.add_enabled(!tab.back.is_empty(), egui::Button::new("⬅")).on_hover_text(t!("Zurück (Alt+Pfeil links)", "Back (Alt+Left arrow)")).clicked() {
                 actions.push(Action::Back);
             }
-            if ui.add_enabled(!tab.fwd.is_empty(), egui::Button::new("➡")).on_hover_text("Vor (Alt+Pfeil rechts)").clicked() {
+            if ui.add_enabled(!tab.fwd.is_empty(), egui::Button::new("➡")).on_hover_text(t!("Vor (Alt+Pfeil rechts)", "Forward (Alt+Right arrow)")).clicked() {
                 actions.push(Action::Forward);
             }
-            if ui.add_enabled(tab.loc.parent().is_some(), egui::Button::new("⬆")).on_hover_text("Übergeordneter Ordner (Alt+Pfeil hoch)").clicked() {
+            if ui.add_enabled(tab.loc.parent().is_some(), egui::Button::new("⬆")).on_hover_text(t!("Übergeordneter Ordner (Alt+Pfeil hoch)", "Up one folder (Alt+Up arrow)")).clicked() {
                 actions.push(Action::Up);
             }
-            if ui.button("⟳").on_hover_text("Aktualisieren (Strg+R)").clicked() {
+            if ui.button("⟳").on_hover_text(t!("Aktualisieren (Strg+R)", "Refresh (Ctrl+R)")).clicked() {
                 actions.push(Action::Refresh);
             }
 
@@ -2842,25 +2867,25 @@ impl ExplorerApp {
                 });
                 if is_search {
                     h.col(|ui| {
-                        ui.strong("Ordner");
+                        ui.strong(t!("Ordner", "Folder"));
                     });
                 }
                 h.col(|ui| {
-                    let t = if is_drives { "Speicher" } else { "Größe" };
+                    let t = if is_drives { t!("Speicher", "Storage") } else { t!("Größe", "Size") };
                     if ui.add(egui::Button::new(RichText::new(format!("{t}{}", arrow(SortKey::Size, cur_sort, cur_asc))).strong()).frame_when_inactive(false)).clicked() {
                         header_click = Some(SortKey::Size);
                     }
                 });
                 if show_type {
                     h.col(|ui| {
-                        if ui.add(egui::Button::new(RichText::new(format!("Typ{}", arrow(SortKey::Type, cur_sort, cur_asc))).strong()).frame_when_inactive(false)).clicked() {
+                        if ui.add(egui::Button::new(RichText::new(tf!("Typ{}", "Type{}", arrow(SortKey::Type, cur_sort, cur_asc))).strong()).frame_when_inactive(false)).clicked() {
                             header_click = Some(SortKey::Type);
                         }
                     });
                 }
                 if show_date {
                     h.col(|ui| {
-                        if ui.add(egui::Button::new(RichText::new(format!("Geändert{}", arrow(SortKey::Modified, cur_sort, cur_asc))).strong()).frame_when_inactive(false)).clicked() {
+                        if ui.add(egui::Button::new(RichText::new(tf!("Geändert{}", "Modified{}", arrow(SortKey::Modified, cur_sort, cur_asc))).strong()).frame_when_inactive(false)).clicked() {
                             header_click = Some(SortKey::Modified);
                         }
                     });
@@ -3014,99 +3039,99 @@ impl ExplorerApp {
                     let e_is_zip = fsutil::is_zip(&e.name);
                     resp.context_menu(|ui| {
                         ui.set_min_width(220.0);
-                        if ui.button("Öffnen").clicked() {
+                        if ui.button(t!("Öffnen", "Open")).clicked() {
                             actions.push(Action::OpenEntry(r));
                             ui.close();
                         }
                         if e_is_dir && !in_zip {
-                            if ui.button("In neuem Tab öffnen").clicked() {
+                            if ui.button(t!("In neuem Tab öffnen", "Open in new tab")).clicked() {
                                 actions.push(Action::OpenNewTab(Location::Dir(e_path.clone())));
                                 ui.close();
                             }
-                            if ui.button("In anderer Spalte öffnen").clicked() {
+                            if ui.button(t!("In anderer Spalte öffnen", "Open in other pane")).clicked() {
                                 actions.push(Action::OpenOtherPane(Location::Dir(e_path.clone())));
                                 ui.close();
                             }
                         }
-                        if !e_is_dir && !in_zip && ui.button("Öffnen mit …").clicked() {
+                        if !e_is_dir && !in_zip && ui.button(t!("Öffnen mit …", "Open with …")).clicked() {
                             actions.push(Action::OpenWith(e_path.clone()));
                             ui.close();
                         }
-                        if e_is_zip && !in_zip && ui.button("📦 Hier entpacken").clicked() {
+                        if e_is_zip && !in_zip && ui.button(t!("📦 Hier entpacken", "📦 Extract here")).clicked() {
                             actions.push(Action::ExtractHere);
                             ui.close();
                         }
                         ui.separator();
                         if !is_drives {
-                            if !in_zip && ui.button("Ausschneiden\tStrg+X").clicked() {
+                            if !in_zip && ui.button(t!("Ausschneiden\tStrg+X", "Cut\tCtrl+X")).clicked() {
                                 actions.push(Action::Cut);
                                 ui.close();
                             }
-                            if ui.button("Kopieren\tStrg+C").clicked() {
+                            if ui.button(t!("Kopieren\tStrg+C", "Copy\tCtrl+C")).clicked() {
                                 actions.push(Action::Copy);
                                 ui.close();
                             }
                         }
-                        if !in_zip && !is_drives && has_clip && ui.button("Einfügen\tStrg+V").clicked() {
+                        if !in_zip && !is_drives && has_clip && ui.button(t!("Einfügen\tStrg+V", "Paste\tCtrl+V")).clicked() {
                             actions.push(Action::Paste);
                             ui.close();
                         }
                         if dual && !is_drives {
-                            if ui.button("In andere Spalte kopieren\tF5").clicked() {
+                            if ui.button(t!("In andere Spalte kopieren\tF5", "Copy to other pane\tF5")).clicked() {
                                 actions.push(Action::CopyToOther);
                                 ui.close();
                             }
-                            if !in_zip && ui.button("In andere Spalte verschieben\tF6").clicked() {
+                            if !in_zip && ui.button(t!("In andere Spalte verschieben\tF6", "Move to other pane\tF6")).clicked() {
                                 actions.push(Action::MoveToOther);
                                 ui.close();
                             }
                         }
                         ui.separator();
                         if !in_zip && !is_drives {
-                            if ui.button(if sel_count > 1 { "Mehrere umbenennen …\tF2" } else { "Umbenennen\tF2" }).clicked() {
+                            if ui.button(if sel_count > 1 { t!("Mehrere umbenennen …\tF2", "Rename several …\tF2") } else { t!("Umbenennen\tF2", "Rename\tF2") }).clicked() {
                                 actions.push(Action::StartRename);
                                 ui.close();
                             }
-                            if ui.button("Löschen (Papierkorb)\tEntf").clicked() {
+                            if ui.button(t!("Löschen (Papierkorb)\tEntf", "Delete (Recycle Bin)\tDel")).clicked() {
                                 actions.push(Action::Delete(false));
                                 ui.close();
                             }
-                            if ui.button("Endgültig löschen\tUmschalt+Entf").clicked() {
+                            if ui.button(t!("Endgültig löschen\tUmschalt+Entf", "Delete permanently\tShift+Del")).clicked() {
                                 actions.push(Action::Delete(true));
                                 ui.close();
                             }
                             ui.separator();
                         }
-                        if ui.button("Pfad kopieren").clicked() {
+                        if ui.button(t!("Pfad kopieren", "Copy path")).clicked() {
                             actions.push(Action::CopyPath);
                             ui.close();
                         }
                         if e_is_dir && !in_zip {
                             if pinned.contains(&e_path) {
-                                if ui.button("📌 Von Seitenleiste lösen").clicked() {
+                                if ui.button(t!("📌 Von Seitenleiste lösen", "📌 Unpin from sidebar")).clicked() {
                                     actions.push(Action::Unpin(e_path.clone()));
                                     ui.close();
                                 }
-                            } else if ui.button("📌 An Seitenleiste anheften").clicked() {
+                            } else if ui.button(t!("📌 An Seitenleiste anheften", "📌 Pin to sidebar")).clicked() {
                                 actions.push(Action::Pin(e_path.clone()));
                                 ui.close();
                             }
-                            if ui.button("Terminal hier öffnen").clicked() {
+                            if ui.button(t!("Terminal hier öffnen", "Open terminal here")).clicked() {
                                 actions.push(Action::Terminal(e_path.clone()));
                                 ui.close();
                             }
                         }
-                        if e_is_dir && !in_zip && ui.button("📊 Speicherbelegung analysieren").clicked() {
+                        if e_is_dir && !in_zip && ui.button(t!("📊 Speicherbelegung analysieren", "📊 Analyze storage")).clicked() {
                             actions.push(Action::AnalyzeUsage(e_path.clone()));
                             ui.close();
                         }
-                        if !in_zip && ui.button("Eigenschaften").clicked() {
+                        if !in_zip && ui.button(t!("Eigenschaften", "Properties")).clicked() {
                             actions.push(Action::Properties(e_path.clone()));
                             ui.close();
                         }
                         if !in_zip {
                             ui.separator();
-                            if ui.button("Windows-Menü …\tUmschalt+Rechtsklick").on_hover_text("7-Zip, Senden an, Virenscanner und andere Programme").clicked() {
+                            if ui.button(t!("Windows-Menü …\tUmschalt+Rechtsklick", "Windows menu …\tShift+Right-click")).on_hover_text(t!("7-Zip, Senden an, Virenscanner und andere Programme", "7-Zip, Send to, virus scanners and other programs")).clicked() {
                                 actions.push(Action::ShellMenu(false));
                                 ui.close();
                             }
@@ -3124,47 +3149,47 @@ impl ExplorerApp {
             let menu = |ui: &mut egui::Ui| {
                 if let Some(l) = &undo_label {
                     let short = if l.chars().count() > 50 { format!("{}…", l.chars().take(49).collect::<String>()) } else { l.clone() };
-                    if ui.button(format!("{short}\tStrg+Z")).clicked() {
+                    if ui.button(tf!("{short}\tStrg+Z", "{short}\tCtrl+Z")).clicked() {
                         actions.push(Action::Undo);
                         ui.close();
                     }
                     ui.separator();
                 }
-                if ui.button("Einfügen\tStrg+V").clicked() {
+                if ui.button(t!("Einfügen\tStrg+V", "Paste\tCtrl+V")).clicked() {
                     actions.push(Action::Paste);
                     ui.close();
                 }
-                if ui.button("Neuer Ordner\tF7").clicked() {
+                if ui.button(t!("Neuer Ordner\tF7", "New folder\tF7")).clicked() {
                     actions.push(Action::NewFolder);
                     ui.close();
                 }
-                if ui.button("Aktualisieren\tStrg+R").clicked() {
+                if ui.button(t!("Aktualisieren\tStrg+R", "Refresh\tCtrl+R")).clicked() {
                     actions.push(Action::Refresh);
                     ui.close();
                 }
-                if ui.button("Alles auswählen\tStrg+A").clicked() {
+                if ui.button(t!("Alles auswählen\tStrg+A", "Select all\tCtrl+A")).clicked() {
                     actions.push(Action::SelectAll);
                     ui.close();
                 }
                 ui.separator();
-                if ui.button("Terminal hier öffnen").clicked() {
+                if ui.button(t!("Terminal hier öffnen", "Open terminal here")).clicked() {
                     actions.push(Action::Terminal(dir.clone()));
                     ui.close();
                 }
-                if ui.button("📌 Ordner anheften").clicked() {
+                if ui.button(t!("📌 Ordner anheften", "📌 Pin folder")).clicked() {
                     actions.push(Action::Pin(dir.clone()));
                     ui.close();
                 }
-                if ui.button("📊 Speicherbelegung analysieren").clicked() {
+                if ui.button(t!("📊 Speicherbelegung analysieren", "📊 Analyze storage")).clicked() {
                     actions.push(Action::AnalyzeUsage(dir.clone()));
                     ui.close();
                 }
-                if ui.button("Eigenschaften").clicked() {
+                if ui.button(t!("Eigenschaften", "Properties")).clicked() {
                     actions.push(Action::Properties(dir.clone()));
                     ui.close();
                 }
                 ui.separator();
-                if ui.button("Windows-Menü …\tUmschalt+Rechtsklick").on_hover_text("Neu, Eigenschaften und Einträge anderer Programme").clicked() {
+                if ui.button(t!("Windows-Menü …\tUmschalt+Rechtsklick", "Windows menu …\tShift+Right-click")).on_hover_text(t!("Neu, Eigenschaften und Einträge anderer Programme", "New, Properties and entries from other programs")).clicked() {
                     actions.push(Action::ShellMenu(true));
                     ui.close();
                 }
@@ -3237,14 +3262,14 @@ impl ExplorerApp {
             for id in &newly_done {
                 let Some(job) = self.jobs.iter().find(|j| j.id == *id).cloned() else { continue };
                 let ops = std::mem::take(&mut *job.undo.lock().unwrap());
-                let title = job.title.strip_prefix("Rückgängig: ").unwrap_or(&job.title).to_string();
+                let title = ["Rückgängig: ", "Undo: "].iter().find_map(|p| job.title.strip_prefix(p)).unwrap_or(&job.title).to_string();
                 if job.kind == JobKind::Undo {
                     let errors = job.errors.lock().unwrap();
                     if let Some(first) = errors.first() {
-                        self.toast(format!("Nur teilweise rückgängig gemacht: {first}{}", if errors.len() > 1 { " (weitere unter „Vorgänge“)" } else { "" }));
+                        self.toast(tf!("Nur teilweise rückgängig gemacht: {first}{}", "Only partly undone: {first}{}", if errors.len() > 1 { t!(" (weitere unter „Vorgänge“)", " (more under “Operations”)") } else { "" }));
                     } else if !job.cancelled() {
                         // Glatt gelaufen: kein Eintrag nötig, die Meldung genügt.
-                        self.toast(format!("Rückgängig gemacht: {title}"));
+                        self.toast(tf!("Rückgängig gemacht: {title}", "Undone: {title}"));
                         self.jobs.retain(|j| j.id != *id);
                     }
                 }
@@ -3256,9 +3281,9 @@ impl ExplorerApp {
                     renamed = Some(names.collect());
                     let errors = job.errors.lock().unwrap();
                     if let Some(first) = errors.first() {
-                        self.toast(format!("Nicht alles umbenannt: {first}{}", if errors.len() > 1 { " (weitere unter „Vorgänge“)" } else { "" }));
+                        self.toast(tf!("Nicht alles umbenannt: {first}{}", "Not everything was renamed: {first}{}", if errors.len() > 1 { t!(" (weitere unter „Vorgänge“)", " (more under “Operations”)") } else { "" }));
                     } else if !job.cancelled() {
-                        self.toast(format!("{} Elemente umbenannt", job.done_files.load(Ordering::Relaxed)));
+                        self.toast(tf!("{} Elemente umbenannt", "{} items renamed", job.done_files.load(Ordering::Relaxed)));
                         self.jobs.retain(|j| j.id != *id);
                     }
                 }
@@ -3282,9 +3307,9 @@ impl ExplorerApp {
             .frame(egui::Frame::new().fill(if glass { crate::glass::white(9) } else { ui.visuals().window_fill }).inner_margin(egui::Margin::symmetric(10, 6)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.strong("Vorgänge");
+                    ui.strong(t!("Vorgänge", "Operations"));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if self.jobs.iter().any(|j| j.is_finished()) && ui.small_button("Erledigte entfernen").clicked() {
+                        if self.jobs.iter().any(|j| j.is_finished()) && ui.small_button(t!("Erledigte entfernen", "Clear finished")).clicked() {
                             remove.extend(self.jobs.iter().filter(|j| j.is_finished() && j.errors.lock().unwrap().is_empty()).map(|j| j.id));
                         }
                     });
@@ -3331,53 +3356,53 @@ impl ExplorerApp {
                         ui.horizontal(|ui| {
                             let paused = job.pause.load(Ordering::Relaxed);
                             let text = match &phase {
-                                Phase::Scanning => format!("Ermittle Dateien … {files_total}"),
-                                Phase::AwaitConflict(n) => format!("{n} Konflikt(e) – Entscheidung nötig"),
-                                Phase::Cancelled => "Abgebrochen".into(),
+                                Phase::Scanning => tf!("Ermittle Dateien … {files_total}", "Finding files … {files_total}"),
+                                Phase::AwaitConflict(n) => tf!("{n} Konflikt(e) – Entscheidung nötig", "{n} conflict(s), your decision is needed"),
+                                Phase::Cancelled => t!("Abgebrochen", "Cancelled").into(),
                                 Phase::Done => {
                                     let skipped = job.skipped.load(Ordering::Relaxed);
                                     let mut s = if matches!(job.kind, JobKind::Delete | JobKind::Recycle | JobKind::Undo | JobKind::Rename) {
                                         // Beim Löschen gibt es keine übertragenen Bytes.
-                                        format!("Fertig: {files_done} Element(e) in {}", fmt_duration(elapsed))
+                                        tf!("Fertig: {files_done} Element(e) in {}", "Done: {files_done} item(s) in {}", fmt_duration(elapsed))
                                     } else {
-                                        format!("Fertig: {files_done} Dateien, {} in {}", format_size(done), fmt_duration(elapsed))
+                                        tf!("Fertig: {files_done} Dateien, {} in {}", "Done: {files_done} files, {} in {}", format_size(done), fmt_duration(elapsed))
                                     };
                                     if total > 0 {
                                         s.push_str(&format!(" – Ø {}/s", format_size(speed as u64)));
                                     }
                                     if skipped > 0 {
-                                        s.push_str(&format!(" – {skipped} übersprungen"));
+                                        s.push_str(&tf!(" – {skipped} übersprungen", " – {skipped} skipped"));
                                     }
                                     s
                                 }
                                 Phase::Running => {
                                     let eta = if speed > 1.0 && total > done { fmt_duration(Duration::from_secs_f64((total - done) as f64 / speed)) } else { "–".into() };
-                                    format!(
-                                        "{:.0} % – {} von {} – {files_done}/{files_total} Dateien – {}/s – noch {eta}{}",
+                                    tf!(
+                                        "{:.0} % – {} von {} – {files_done}/{files_total} Dateien – {}/s – noch {eta}{}", "{:.0}% – {} of {} – {files_done}/{files_total} files – {}/s – {eta} left{}",
                                         frac * 100.0,
                                         format_size(done),
                                         format_size(total),
                                         format_size(speed as u64),
-                                        if paused { " – PAUSIERT" } else { "" }
+                                        if paused { t!(" – PAUSIERT", " – PAUSED") } else { "" }
                                     )
                                 }
                             };
                             let w = (ui.available_width() - 170.0).max(100.0);
                             ui.add(egui::ProgressBar::new(frac).fill(theme::progress_fill(ui.visuals())).desired_width(w).text(text).animate(phase == Phase::Running && !paused));
                             if job.is_finished() {
-                                if ui.small_button("🗙").on_hover_text("Entfernen").clicked() {
+                                if ui.small_button("🗙").on_hover_text(t!("Entfernen", "Remove")).clicked() {
                                     remove.push(job.id);
                                 }
                                 if let Some(d) = &job.dest {
-                                    if ui.small_button("Ziel öffnen").clicked() {
+                                    if ui.small_button(t!("Ziel öffnen", "Open destination")).clicked() {
                                         let _ = open::that_detached(d);
                                     }
                                 }
                             } else {
-                                if ui.small_button(if paused { "⏵ Weiter" } else { "⏸ Pause" }).clicked() {
+                                if ui.small_button(if paused { t!("⏵ Weiter", "⏵ Resume") } else { "⏸ Pause" }).clicked() {
                                     job.pause.store(!paused, Ordering::Relaxed);
                                 }
-                                if ui.small_button("⏹ Abbrechen").clicked() {
+                                if ui.small_button(t!("⏹ Abbrechen", "⏹ Cancel")).clicked() {
                                     job.request_cancel();
                                 }
                             }
@@ -3390,7 +3415,7 @@ impl ExplorerApp {
                         }
                         let errors = job.errors.lock().unwrap();
                         if !errors.is_empty() {
-                            egui::CollapsingHeader::new(RichText::new(format!("{} Fehler", errors.len())).color(Color32::from_rgb(0xE0, 0x5A, 0x5A)))
+                            egui::CollapsingHeader::new(RichText::new(tf!("{} Fehler", "{} error(s)", errors.len())).color(Color32::from_rgb(0xE0, 0x5A, 0x5A)))
                                 .id_salt(("err", job.id))
                                 .show(ui, |ui| {
                                     for e in errors.iter().take(200) {
@@ -3411,24 +3436,24 @@ impl ExplorerApp {
             let Phase::AwaitConflict(n) = job.phase() else { return };
             egui::Modal::new(egui::Id::unique(("conflict", job.id))).show(ctx, |ui| {
                 ui.set_width(440.0);
-                ui.heading("Dateien existieren bereits");
+                ui.heading(t!("Dateien existieren bereits", "Files already exist"));
                 ui.add_space(4.0);
-                ui.label(format!("{n} Datei(en) sind im Ziel bereits vorhanden.\n{}", job.title));
+                ui.label(tf!("{n} Datei(en) sind im Ziel bereits vorhanden.\n{}", "{n} file(s) already exist at the destination.\n{}", job.title));
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Alle ersetzen").clicked() {
+                    if ui.button(t!("Alle ersetzen", "Replace all")).clicked() {
                         job.decide(Some(ConflictPolicy::Overwrite));
                     }
-                    if ui.button("Nur ältere ersetzen").clicked() {
+                    if ui.button(t!("Nur ältere ersetzen", "Replace older only")).clicked() {
                         job.decide(Some(ConflictPolicy::OverwriteOlder));
                     }
-                    if ui.button("Überspringen").clicked() {
+                    if ui.button(t!("Überspringen", "Skip")).clicked() {
                         job.decide(Some(ConflictPolicy::Skip));
                     }
-                    if ui.button("Beide behalten").clicked() {
+                    if ui.button(t!("Beide behalten", "Keep both")).clicked() {
                         job.decide(Some(ConflictPolicy::KeepBoth));
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if ui.button(t!("Abbrechen", "Cancel")).clicked() {
                         job.decide(None);
                     }
                 });
@@ -3448,25 +3473,25 @@ impl ExplorerApp {
                 let paths_c = paths.clone();
                 let r = egui::Modal::new(egui::Id::unique("confirm_delete")).show(ctx, |ui| {
                     ui.set_width(420.0);
-                    ui.heading(if permanent { "Endgültig löschen?" } else { "In den Papierkorb verschieben?" });
+                    ui.heading(if permanent { t!("Endgültig löschen?", "Delete permanently?") } else { t!("In den Papierkorb verschieben?", "Move to the Recycle Bin?") });
                     ui.add_space(4.0);
                     if paths_c.len() == 1 {
                         ui.label(paths_c[0].to_string_lossy());
                     } else {
-                        ui.label(format!("{} Elemente", paths_c.len()));
+                        ui.label(tf!("{} Elemente", "{} items", paths_c.len()));
                     }
                     if permanent {
-                        ui.label(RichText::new("Dieser Vorgang kann nicht rückgängig gemacht werden.").color(Color32::from_rgb(0xE0, 0x5A, 0x5A)));
+                        ui.label(RichText::new(t!("Dieser Vorgang kann nicht rückgängig gemacht werden.", "This can’t be undone.")).color(Color32::from_rgb(0xE0, 0x5A, 0x5A)));
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        let yes = ui.button(if permanent { "Endgültig löschen" } else { "Löschen" });
+                        let yes = ui.button(if permanent { t!("Endgültig löschen", "Delete permanently") } else { t!("Löschen", "Delete") });
                         if yes.clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                             let p = paths_c.clone();
                             run = Some(Box::new(move |app: &mut ExplorerApp| app.start_delete(p, permanent)));
                             close = true;
                         }
-                        if ui.button("Abbrechen").clicked() {
+                        if ui.button(t!("Abbrechen", "Cancel")).clicked() {
                             close = true;
                         }
                     });
@@ -3479,30 +3504,30 @@ impl ExplorerApp {
                 let pane = *pane;
                 let r = egui::Modal::new(egui::Id::unique("new_folder")).show(ctx, |ui| {
                     ui.set_width(360.0);
-                    ui.heading("Neuer Ordner");
+                    ui.heading(t!("Neuer Ordner", "New folder"));
                     let te = ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
                     te.request_focus();
                     let enter = ui.input(|i| i.key_pressed(Key::Enter));
                     ui.horizontal(|ui| {
-                        if ui.button("Anlegen").clicked() || enter {
+                        if ui.button(t!("Anlegen", "Create")).clicked() || enter {
                             let n = name.trim().to_string();
                             run = Some(Box::new(move |app: &mut ExplorerApp| {
                                 if let Some(dir) = app.panes[pane].tab().loc.fs_dir().map(Path::to_path_buf) {
                                     let p = dir.join(&n);
                                     match std::fs::create_dir(&p) {
                                         Ok(()) => {
-                                            app.push_undo(format!("Neuer Ordner „{n}“"), vec![crate::undo::Op::CreatedDir(p)]);
+                                            app.push_undo(tf!("Neuer Ordner „{n}“", "New folder “{n}”"), vec![crate::undo::Op::CreatedDir(p)]);
                                             let t = app.panes[pane].active;
                                             app.panes[pane].tabs[t].keep_selection = Some((HashSet::from([n.clone()]), Some(n)));
                                             app.load(pane, t);
                                         }
-                                        Err(e) => app.toast(format!("Ordner anlegen fehlgeschlagen: {e}")),
+                                        Err(e) => app.toast(tf!("Ordner anlegen fehlgeschlagen: {e}", "Could not create the folder: {e}")),
                                     }
                                 }
                             }));
                             close = true;
                         }
-                        if ui.button("Abbrechen").clicked() {
+                        if ui.button(t!("Abbrechen", "Cancel")).clicked() {
                             close = true;
                         }
                     });
@@ -3542,20 +3567,20 @@ impl ExplorerApp {
                     ui.horizontal_wrapped(|ui| {
                         use crate::update::State as U;
                         let st = self.updater.state();
-                        if ui.add_enabled(!self.updater.busy(), egui::Button::new("🔄 Nach Updates suchen")).clicked() {
+                        if ui.add_enabled(!self.updater.busy(), egui::Button::new(t!("🔄 Nach Updates suchen", "🔄 Check for updates"))).clicked() {
                             self.updater.check(ctx, true);
                             self.update_prompted = false;
                         }
                         match st {
                             U::Checking => {
                                 ui.spinner();
-                                ui.label("Suche …");
+                                ui.label(t!("Suche …", "Checking …"));
                             }
                             U::UpToDate => {
-                                ui.label(RichText::new("✔ FerroFiles ist aktuell").color(theme::GREEN));
+                                ui.label(RichText::new(t!("✔ FerroFiles ist aktuell", "✔ FerroFiles is up to date")).color(theme::GREEN));
                             }
                             U::Available(r) | U::Downloading(r) => {
-                                if ui.link(format!("Version {} verfügbar", r.version)).clicked() {
+                                if ui.link(tf!("Version {} verfügbar", "Version {} available", r.version)).clicked() {
                                     run = Some(Box::new(|a: &mut ExplorerApp| a.dialog = Some(Dialog::Update)));
                                 }
                             }
@@ -3565,29 +3590,29 @@ impl ExplorerApp {
                             U::Installed(_) | U::Idle => {}
                         }
                     });
-                    if ui.checkbox(&mut self.settings.check_updates, "Beim Start nach Updates suchen").changed() && self.settings.check_updates {
+                    if ui.checkbox(&mut self.settings.check_updates, t!("Beim Start nach Updates suchen", "Check for updates when FerroFiles starts")).changed() && self.settings.check_updates {
                         self.settings.skipped_version.clear();
                     }
-                    ui.hyperlink_to("Projektseite auf GitHub", format!("https://github.com/{}", crate::update::REPO));
+                    ui.hyperlink_to(t!("Projektseite auf GitHub", "Project page on GitHub"), format!("https://github.com/{}", crate::update::REPO));
                     ui.add_space(6.0);
-                    ui.label("Schneller Dateimanager in Rust für Windows 10/11 und Windows Server 2016 bis 2025.");
-                    ui.label(if settings::is_portable() { "Modus: Portable (Einstellungen im Ordner „data“ neben der EXE)" } else { "Modus: Installiert (Einstellungen unter %APPDATA%)" });
+                    ui.label(t!("Schneller Dateimanager in Rust für Windows 10/11 und Windows Server 2016 bis 2025.", "A fast file manager written in Rust for Windows 10/11 and Windows Server 2016 to 2025."));
+                    ui.label(if settings::is_portable() { t!("Modus: Portable (Einstellungen im Ordner „data“ neben der EXE)", "Mode: portable (settings in the “data” folder next to the EXE)") } else { t!("Modus: Installiert (Einstellungen unter %APPDATA%)", "Mode: installed (settings under %APPDATA%)") });
                     ui.horizontal_wrapped(|ui| {
                         if crate::elevate::is_admin() {
-                            ui.label("Rechte: Administrator");
+                            ui.label(t!("Rechte: Administrator", "Rights: administrator"));
                         } else {
-                            ui.label("Rechte: Standardbenutzer");
-                            if ui.small_button("🛡 Als Administrator neu starten").clicked() {
+                            ui.label(t!("Rechte: Standardbenutzer", "Rights: standard user"));
+                            if ui.small_button(t!("🛡 Als Administrator neu starten", "🛡 Restart as administrator")).clicked() {
                                 run = Some(Box::new(|a: &mut ExplorerApp| a.restart_elevated()));
                             }
                         }
                     });
-                    ui.checkbox(&mut self.settings.ask_admin, "Beim Start ohne Adminrechte nachfragen");
+                    ui.checkbox(&mut self.settings.ask_admin, t!("Beim Start ohne Adminrechte nachfragen", "Ask at start when running without administrator rights"));
                     ui.add_space(6.0);
-                    ui.label(RichText::new("Tastenkürzel").strong());
-                    ui.label("Strg+T/W Tab öffnen/schließen · Strg+L Adresse · Strg+F Filter\nStrg+Umschalt+F Sofortsuche (ganzes Laufwerk, als Administrator)\nF2 Umbenennen (auch mehrere) · F7 Neuer Ordner · Entf Papierkorb · Strg+Z Rückgängig\nF5/F6 Kopieren/Verschieben in andere Spalte · Tab Spalte wechseln\nAlt+Pfeiltasten Navigieren · Rücktaste Übergeordneter Ordner · Alt+P Vorschau");
+                    ui.label(RichText::new(t!("Tastenkürzel", "Keyboard shortcuts")).strong());
+                    ui.label(t!("Strg+T/W Tab öffnen/schließen · Strg+L Adresse · Strg+F Filter\nStrg+Umschalt+F Sofortsuche (ganzes Laufwerk, als Administrator)\nF2 Umbenennen (auch mehrere) · F7 Neuer Ordner · Entf Papierkorb · Strg+Z Rückgängig\nF5/F6 Kopieren/Verschieben in andere Spalte · Tab Spalte wechseln\nAlt+Pfeiltasten Navigieren · Rücktaste Übergeordneter Ordner · Alt+P Vorschau", "Ctrl+T/W Open/close tab · Ctrl+L Address · Ctrl+F Filter\nCtrl+Shift+F Instant search (whole drive, as administrator)\nF2 Rename (one or several) · F7 New folder · Del Recycle Bin · Ctrl+Z Undo\nF5/F6 Copy/move to other pane · Tab Switch panes\nAlt+Arrow keys Navigate · Backspace Up one folder · Alt+P Preview"));
                     ui.add_space(8.0);
-                    if ui.button("Schließen").clicked() {
+                    if ui.button(t!("Schließen", "Close")).clicked() {
                         close = true;
                     }
                 });
@@ -3599,25 +3624,25 @@ impl ExplorerApp {
                 let mut restart = false;
                 let r = egui::Modal::new(egui::Id::unique("ask_admin")).show(ctx, |ui| {
                     ui.set_width(460.0);
-                    ui.heading("🛡 Als Administrator starten?");
+                    ui.heading(t!("🛡 Als Administrator starten?", "🛡 Run as administrator?"));
                     ui.add_space(4.0);
-                    ui.label("FerroFiles läuft ohne Administratorrechte. Dann sind manche Vorgänge nicht möglich, z. B.:");
-                    ui.label("• Kopieren, Löschen und Umbenennen in Systemordnern (Windows, Programme, andere Benutzer)\n• Ordner ohne Zugriff in der Speicheranalyse und Windows-Update-Reste bereinigen\n• Updates einspielen, wenn FerroFiles unter „Programme“ liegt");
+                    ui.label(t!("FerroFiles läuft ohne Administratorrechte. Dann sind manche Vorgänge nicht möglich, z. B.:", "FerroFiles is running without administrator rights. Some things are not possible then, such as:"));
+                    ui.label(t!("• Kopieren, Löschen und Umbenennen in Systemordnern (Windows, Programme, andere Benutzer)\n• Ordner ohne Zugriff in der Speicheranalyse und Windows-Update-Reste bereinigen\n• Updates einspielen, wenn FerroFiles unter „Programme“ liegt", "• Copying, deleting and renaming in system folders (Windows, Program Files, other users)\n• Counting restricted folders in the storage analysis and cleaning up Windows Update leftovers\n• Installing updates when FerroFiles is in “Program Files”"));
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new("Hinweis: Als Administrator lassen sich keine Dateien aus dem normalen Explorer in FerroFiles ziehen – das verhindert Windows.")
+                        RichText::new(t!("Hinweis: Als Administrator lassen sich keine Dateien aus dem normalen Explorer in FerroFiles ziehen – das verhindert Windows.", "Note: As administrator you can’t drag files from the normal Explorer into FerroFiles. Windows prevents this."))
                             .small()
                             .weak(),
                     );
                     ui.add_space(6.0);
-                    ui.checkbox(dont_ask, "Nicht mehr fragen (in ℹ wieder einschaltbar)");
+                    ui.checkbox(dont_ask, t!("Nicht mehr fragen (in ℹ wieder einschaltbar)", "Don’t ask again (can be turned back on under ℹ)"));
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        if ui.button(RichText::new("🛡 Als Administrator neu starten").strong()).clicked() {
+                        if ui.button(RichText::new(t!("🛡 Als Administrator neu starten", "🛡 Restart as administrator")).strong()).clicked() {
                             restart = true;
                             close = true;
                         }
-                        if ui.button("Ohne Adminrechte fortfahren").clicked() {
+                        if ui.button(t!("Ohne Adminrechte fortfahren", "Continue without administrator rights")).clicked() {
                             close = true;
                         }
                     });
@@ -3635,17 +3660,17 @@ impl ExplorerApp {
             Some(Dialog::InstantAdmin) => {
                 let r = egui::Modal::new(egui::Id::unique("instant_admin")).show(ctx, |ui| {
                     ui.set_width(440.0);
-                    ui.heading("⚡ Sofortsuche");
+                    ui.heading(t!("⚡ Sofortsuche", "⚡ Instant search"));
                     ui.add_space(4.0);
-                    ui.label("Die Sofortsuche liest das Dateiverzeichnis des Laufwerks direkt ein. Das erlaubt Windows nur Administratoren.");
-                    ui.label("Ohne Adminrechte: Text ins Filterfeld eingeben und Enter drücken, das durchsucht den aktuellen Ordner samt Unterordnern.");
+                    ui.label(t!("Die Sofortsuche liest das Dateiverzeichnis des Laufwerks direkt ein. Das erlaubt Windows nur Administratoren.", "Instant search reads the drive’s file index directly. Windows only allows administrators to do that."));
+                    ui.label(t!("Ohne Adminrechte: Text ins Filterfeld eingeben und Enter drücken, das durchsucht den aktuellen Ordner samt Unterordnern.", "Without administrator rights, type some text in the filter box and press Enter to search the current folder and its subfolders."));
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        if ui.button(RichText::new("🛡 Als Administrator neu starten").strong()).clicked() {
+                        if ui.button(RichText::new(t!("🛡 Als Administrator neu starten", "🛡 Restart as administrator")).strong()).clicked() {
                             run = Some(Box::new(|a: &mut ExplorerApp| a.restart_elevated()));
                             close = true;
                         }
-                        if ui.button("Abbrechen").clicked() {
+                        if ui.button(t!("Abbrechen", "Cancel")).clicked() {
                             close = true;
                         }
                     });
@@ -3664,21 +3689,21 @@ impl ExplorerApp {
                         if let Some(logo) = &self.logo {
                             ui.add(egui::Image::new(egui::load::SizedTexture::new(logo.id(), egui::vec2(32.0, 32.0))));
                         }
-                        ui.heading("Update verfügbar");
+                        ui.heading(t!("Update verfügbar", "Update available"));
                     });
                     match &st {
                         U::Available(rel) | U::Downloading(rel) => {
-                            ui.label(format!(
-                                "FerroFiles {} ist erschienen – installiert ist {}.",
+                            ui.label(tf!(
+                                "FerroFiles {} ist erschienen – installiert ist {}.", "FerroFiles {} is out. You have {}.",
                                 rel.version,
                                 crate::update::current_version()
                             ));
-                            ui.hyperlink_to("Details auf GitHub", &rel.page);
+                            ui.hyperlink_to(t!("Details auf GitHub", "Details on GitHub"), &rel.page);
                             if !rel.notes.is_empty() {
                                 ui.add_space(6.0);
-                                ui.label(RichText::new("Neu in dieser Version").strong());
+                                ui.label(RichText::new(t!("Neu in dieser Version", "New in this version")).strong());
                                 egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                                    crate::notes::show(ui, &rel.notes);
+                                    crate::notes::show(ui, crate::notes::for_language(&rel.notes, crate::lang::english()));
                                 });
                             }
                             ui.add_space(8.0);
@@ -3687,21 +3712,21 @@ impl ExplorerApp {
                                 let total = self.updater.total.load(Ordering::Relaxed).max(1);
                                 ui.add(
                                     egui::ProgressBar::new(done as f32 / total as f32).fill(theme::progress_fill(ui.visuals()))
-                                        .text(format!("Lade herunter … {} von {}", format_size(done), format_size(total))),
+                                        .text(tf!("Lade herunter … {} von {}", "Downloading … {} of {}", format_size(done), format_size(total))),
                                 );
                             } else {
                                 if jobs_running {
-                                    ui.label(RichText::new("Bitte warten, bis die laufenden Kopier- und Löschvorgänge fertig sind.").color(theme::YELLOW));
+                                    ui.label(RichText::new(t!("Bitte warten, bis die laufenden Kopier- und Löschvorgänge fertig sind.", "Please wait until the running copy and delete operations have finished.")).color(theme::YELLOW));
                                 }
                                 ui.horizontal_wrapped(|ui| {
-                                    let b = egui::Button::new(RichText::new("⬆ Installieren und neu starten").strong());
-                                    if ui.add_enabled(!jobs_running, b).on_hover_text(format!("Lädt FerroFiles.exe ({}) und ersetzt diese Version", format_size(rel.asset_size))).clicked() {
+                                    let b = egui::Button::new(RichText::new(t!("⬆ Installieren und neu starten", "⬆ Install and restart")).strong());
+                                    if ui.add_enabled(!jobs_running, b).on_hover_text(tf!("Lädt FerroFiles.exe ({}) und ersetzt diese Version", "Downloads FerroFiles.exe ({}) and replaces this version", format_size(rel.asset_size))).clicked() {
                                         self.updater.install(ctx, rel.clone());
                                     }
-                                    if ui.button("Später").clicked() {
+                                    if ui.button(t!("Später", "Later")).clicked() {
                                         close = true;
                                     }
-                                    if ui.button("Diese Version überspringen").clicked() {
+                                    if ui.button(t!("Diese Version überspringen", "Skip this version")).clicked() {
                                         self.settings.skipped_version = rel.version.clone();
                                         close = true;
                                     }
@@ -3712,17 +3737,17 @@ impl ExplorerApp {
                             ui.label(RichText::new(e).color(theme::RED));
                             ui.add_space(8.0);
                             ui.horizontal(|ui| {
-                                if ui.button("Download-Seite öffnen").clicked() {
+                                if ui.button(t!("Download-Seite öffnen", "Open download page")).clicked() {
                                     let _ = open::that(crate::update::releases_page());
                                 }
-                                if ui.button("Schließen").clicked() {
+                                if ui.button(t!("Schließen", "Close")).clicked() {
                                     self.updater.reset();
                                     close = true;
                                 }
                             });
                         }
                         U::Installed(v) => {
-                            ui.label(format!("Version {v} ist installiert. FerroFiles startet neu …"));
+                            ui.label(tf!("Version {v} ist installiert. FerroFiles startet neu …", "Version {v} is installed. FerroFiles is restarting …"));
                         }
                         _ => {
                             close = true;
@@ -3751,7 +3776,7 @@ impl ExplorerApp {
 
     fn restart(&mut self, start: fn() -> Result<(), String>) {
         if self.jobs.iter().any(|j| !j.is_finished()) {
-            self.toast("Bitte warten, bis die laufenden Vorgänge fertig sind");
+            self.toast(t!("Bitte warten, bis die laufenden Vorgänge fertig sind", "Please wait until the running operations have finished"));
             return;
         }
         match start() {
@@ -3790,7 +3815,7 @@ impl ExplorerApp {
                 if crate::update::restart() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 } else {
-                    self.toast(format!("Version {v} installiert – bitte FerroFiles neu starten"));
+                    self.toast(tf!("Version {v} installiert – bitte FerroFiles neu starten", "Version {v} is installed. Please restart FerroFiles"));
                 }
             }
             _ => {}
@@ -3799,36 +3824,48 @@ impl ExplorerApp {
 
     fn settings_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_settings;
+        let language = self.settings.language;
         let mut restart = false;
-        egui::Window::new("Einstellungen")
+        egui::Window::new(t!("Einstellungen", "Settings"))
+            .id(egui::Id::unique("settings_window"))
             .open(&mut open)
             .resizable(false)
             .collapsible(false)
             .default_pos(if crate::glass::active() { ctx.content_rect().center() - egui::vec2(280.0, 170.0) } else { egui::pos2(12.0, 12.0) })
             .show(ctx, |ui| {
                 egui::Grid::new("settings_grid").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
-                    ui.label("Design");
+                    ui.label(t!("Sprache", "Language"));
+                    ui.horizontal(|ui| {
+                        use settings::Language;
+                        for (l, name) in [(Language::System, t!("Wie Windows", "Same as Windows")), (Language::German, "Deutsch"), (Language::English, "English")] {
+                            if ui.selectable_label(self.settings.language == l, name).clicked() {
+                                self.settings.language = l;
+                            }
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(t!("Design", "Style"));
                     ui.horizontal(|ui| {
                         use settings::Design;
-                        for (d, l) in [(Design::Classic, "Klassisch"), (Design::Glass, "Glas")] {
+                        for (d, l) in [(Design::Classic, t!("Klassisch", "Classic")), (Design::Glass, t!("Glas", "Glass"))] {
                             if ui.selectable_label(self.settings.design == d, l).clicked() {
                                 self.settings.design = d;
                             }
                         }
-                        if (self.settings.design == Design::Glass) != crate::glass::active() && ui.button("Neu starten und anwenden").clicked() {
+                        if (self.settings.design == Design::Glass) != crate::glass::active() && ui.button(t!("Neu starten und anwenden", "Restart and apply")).clicked() {
                             restart = true;
                         }
                     });
                     ui.end_row();
                     if crate::glass::active() {
-                        ui.label("Deckkraft (%)");
+                        ui.label(t!("Deckkraft (%)", "Opacity (%)"));
                         ui.add_enabled(self.blur, egui::Slider::new(&mut self.settings.glass_opacity, 20..=100))
-                            .on_disabled_hover_text("Den unscharfen Hintergrund gibt es erst ab Windows 11 (22H2).");
+                            .on_disabled_hover_text(t!("Den unscharfen Hintergrund gibt es erst ab Windows 11 (22H2).", "The blurred background needs Windows 11 (22H2) or later."));
                         ui.end_row();
                     }
-                    ui.label("Hell oder dunkel");
+                    ui.label(t!("Hell oder dunkel", "Light or dark"));
                     ui.add_enabled_ui(!crate::glass::active(), |ui| ui.horizontal(|ui| {
-                        for (m, l) in [(ThemeMode::System, "System"), (ThemeMode::Dark, "Dunkel"), (ThemeMode::Light, "Hell")] {
+                        for (m, l) in [(ThemeMode::System, "System"), (ThemeMode::Dark, t!("Dunkel", "Dark")), (ThemeMode::Light, t!("Hell", "Light"))] {
                             if ui.selectable_label(self.settings.theme == m, l).clicked() {
                                 self.settings.theme = m;
                                 apply_theme_mode(ctx, m);
@@ -3836,24 +3873,24 @@ impl ExplorerApp {
                         }
                     }));
                     ui.end_row();
-                    ui.label("Parallele Kopier-Threads");
+                    ui.label(t!("Parallele Kopier-Threads", "Parallel copy threads"));
                     ui.add(egui::Slider::new(&mut self.settings.copy_threads, 1..=32))
-                        .on_hover_text("Für viele kleine Dateien. SSD/Netzwerk: 8–16, einzelne HDD: 1–2.");
+                        .on_hover_text(t!("Für viele kleine Dateien. SSD/Netzwerk: 8–16, einzelne HDD: 1–2.", "For many small files. SSD/network: 8–16, single hard disk: 1–2."));
                     ui.end_row();
-                    ui.label("Große Dateien ab (MiB)");
+                    ui.label(t!("Große Dateien ab (MiB)", "Large files from (MiB)"));
                     ui.add(egui::Slider::new(&mut self.settings.large_file_mib, 4..=1024).logarithmic(true))
-                        .on_hover_text("Ab dieser Größe wird ungepuffert und nacheinander kopiert.");
+                        .on_hover_text(t!("Ab dieser Größe wird ungepuffert und nacheinander kopiert.", "From this size, files are copied unbuffered and one at a time."));
                     ui.end_row();
-                    ui.label("Löschen bestätigen");
+                    ui.label(t!("Löschen bestätigen", "Confirm deletion"));
                     ui.checkbox(&mut self.settings.confirm_delete, "");
                     ui.end_row();
-                    ui.label("Versteckte Dateien");
+                    ui.label(t!("Versteckte Dateien", "Hidden files"));
                     ui.checkbox(&mut self.settings.show_hidden, "");
                     ui.end_row();
                     ui.label("Updates");
-                    ui.checkbox(&mut self.settings.check_updates, "Beim Start suchen");
+                    ui.checkbox(&mut self.settings.check_updates, t!("Beim Start suchen", "Check at start"));
                     ui.end_row();
-                    ui.label("Datenablage");
+                    ui.label(t!("Datenablage", "Settings location"));
                     ui.label(match settings::portable_data_dir() {
                         Some(d) => format!("Portable: {}", d.display()),
                         None => "%APPDATA%\\FerroFiles".into(),
@@ -3862,6 +3899,9 @@ impl ExplorerApp {
                 });
             });
         self.show_settings = open;
+        if self.settings.language != language {
+            self.switch_language();
+        }
         if restart {
             self.restart(crate::elevate::restart_same);
         }

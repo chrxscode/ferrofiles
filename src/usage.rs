@@ -562,13 +562,13 @@ impl UsageView {
 
         // Kopfzeile
         ui.horizontal(|ui| {
-            ui.label(RichText::new("📊 Speicheranalyse").strong().color(accent));
+            ui.label(RichText::new(t!("📊 Speicheranalyse", "📊 Storage analysis")).strong().color(accent));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("🗙 Schließen").on_hover_text("Zurück zur Dateiansicht").clicked() {
+                if ui.button(t!("🗙 Schließen", "🗙 Close")).on_hover_text(t!("Zurück zur Dateiansicht", "Back to the file view")).clicked() {
                     self.cancel();
                     actions.push(UsageAction::Close);
                 }
-                if self.tree.is_some() && ui.button("⟳ Neu scannen").clicked() {
+                if self.tree.is_some() && ui.button(t!("⟳ Neu scannen", "⟳ Scan again")).clicked() {
                     let ctx = ui.ctx().clone();
                     *self = UsageView::new(self.root.clone(), self.threads, &ctx);
                 }
@@ -588,12 +588,12 @@ impl UsageView {
             ui.vertical_centered(|ui| {
                 ui.spinner();
                 ui.add_space(8.0);
-                ui.heading(format!("{} in {} Dateien", format_size(bytes), files));
-                ui.label(format!("{dirs} Ordner gelesen – {:.1} s", self.started.elapsed().as_secs_f32()));
+                ui.heading(tf!("{} in {} Dateien", "{} in {} files", format_size(bytes), files));
+                ui.label(tf!("{dirs} Ordner gelesen – {:.1} s", "{dirs} folders read – {:.1} s", self.started.elapsed().as_secs_f32()));
                 let cur = self.scan.current.lock().unwrap().clone();
                 ui.add(egui::Label::new(RichText::new(cur).small().weak()).truncate());
                 ui.add_space(8.0);
-                if ui.button("Abbrechen").clicked() {
+                if ui.button(t!("Abbrechen", "Cancel")).clicked() {
                     self.cancel();
                     actions.push(UsageAction::Close);
                 }
@@ -610,30 +610,30 @@ impl UsageView {
 
         // Zusammenfassung + Ansichtswahl + Aktionen (umbrechend, damit schmale Spalten nicht überlaufen)
         ui.horizontal_wrapped(|ui| {
-            ui.label(format!(
-                "{} · {} Dateien · {} Ordner · gescannt in {:.1} s",
+            ui.label(tf!(
+                "{} · {} Dateien · {} Ordner · gescannt in {:.1} s", "{} · {} files · {} folders · scanned in {:.1} s",
                 format_size(root.size),
                 root.file_count,
                 root.dir_count,
                 self.elapsed.as_secs_f32()
             ));
             if tree.errors > 0 {
-                ui.label(RichText::new(format!("⚠ {} Ordner ohne Zugriff", tree.errors)).color(Color32::from_rgb(0xE0, 0xA0, 0x30)))
-                    .on_hover_text("Für diese Ordner fehlen Rechte. Als Administrator starten, um sie mitzuzählen.");
+                ui.label(RichText::new(tf!("⚠ {} Ordner ohne Zugriff", "⚠ {} folders without access", tree.errors)).color(Color32::from_rgb(0xE0, 0xA0, 0x30)))
+                    .on_hover_text(t!("Für diese Ordner fehlen Rechte. Als Administrator starten, um sie mitzuzählen.", "You don’t have access to these folders. Run as administrator to include them."));
             }
             if let Some((free, total)) = crate::fsutil::disk_space(&self.root) {
                 ui.separator();
-                ui.label(format!("Laufwerk: {} frei von {}", format_size(free), format_size(total)));
+                ui.label(tf!("Laufwerk: {} frei von {}", "Drive: {} free of {}", format_size(free), format_size(total)));
             }
         });
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.tab, UsageTabKind::Tree, "🗀 Ordnerbaum");
-            ui.selectable_value(&mut self.tab, UsageTabKind::TopFiles, format!("🗋 Größte Dateien ({})", self.top_files.len()));
-            ui.selectable_value(&mut self.tab, UsageTabKind::Types, "📈 Dateitypen");
+            ui.selectable_value(&mut self.tab, UsageTabKind::Tree, t!("🗀 Ordnerbaum", "🗀 Folder tree"));
+            ui.selectable_value(&mut self.tab, UsageTabKind::TopFiles, tf!("🗋 Größte Dateien ({})", "🗋 Largest files ({})", self.top_files.len()));
+            ui.selectable_value(&mut self.tab, UsageTabKind::Types, t!("📈 Dateitypen", "📈 File types"));
             let total: u64 = self.suggestions.iter().map(|s| s.size).sum::<u64>()
                 + self.dup_groups.iter().flatten().map(|g| g.size * (g.files.len() as u64 - 1)).sum::<u64>();
-            ui.selectable_value(&mut self.tab, UsageTabKind::Cleanup, format!("💡 Vorschläge ({})", format_size(total)))
-                .on_hover_text("Was sich gefahrlos oder nach Prüfung löschen lässt – inklusive doppelter Dateien");
+            ui.selectable_value(&mut self.tab, UsageTabKind::Cleanup, tf!("💡 Vorschläge ({})", "💡 Suggestions ({})", format_size(total)))
+                .on_hover_text(t!("Was sich gefahrlos oder nach Prüfung löschen lässt – inklusive doppelter Dateien", "What can be deleted safely or after a check, including duplicate files"));
         });
         // Eigene, immer vorhandene Zeile für die Auswahl – so springt die Liste beim Auswählen nicht.
         if self.tab != UsageTabKind::Cleanup { ui.horizontal_wrapped(|ui| {
@@ -649,9 +649,9 @@ impl UsageView {
             };
             let any = !sel.is_empty() && !sel.iter().any(|(k, _)| *k == RowKey::Dir(0));
             let info = if sel.is_empty() {
-                "Nichts ausgewählt".to_string()
+                t!("Nichts ausgewählt", "Nothing selected").to_string()
             } else {
-                format!("{} ausgewählt ({})", sel.len(), format_size(sel_size))
+                tf!("{} ausgewählt ({})", "{} selected ({})", sel.len(), format_size(sel_size))
             };
             let (del_key, shift) = if active && any {
                 ui.input(|i| (i.key_pressed(egui::Key::Delete), i.modifiers.shift))
@@ -660,17 +660,17 @@ impl UsageView {
             };
             if del_key && shift {
                 self.request_delete(true, None, &mut actions);
-            } else if ui.add_enabled(any, egui::Button::new("🗑 In Papierkorb")).on_hover_text("Entf").clicked() || del_key {
+            } else if ui.add_enabled(any, egui::Button::new(t!("🗑 In Papierkorb", "🗑 Move to Recycle Bin"))).on_hover_text(t!("Entf", "Del")).clicked() || del_key {
                 self.request_delete(false, None, &mut actions);
             }
             if ui
-                .add_enabled(any, egui::Button::new("Endgültig löschen"))
-                .on_hover_text("Ohne Papierkorb – gibt den Platz sofort frei (Umschalt+Entf)")
+                .add_enabled(any, egui::Button::new(t!("Endgültig löschen", "Delete permanently")))
+                .on_hover_text(t!("Ohne Papierkorb – gibt den Platz sofort frei (Umschalt+Entf)", "Skips the Recycle Bin and frees the space right away (Shift+Del)"))
                 .clicked()
             {
                 self.request_delete(true, None, &mut actions);
             }
-            if ui.add_enabled(!sel.is_empty(), egui::Button::new("Auswahl aufheben")).clicked() {
+            if ui.add_enabled(!sel.is_empty(), egui::Button::new(t!("Auswahl aufheben", "Clear selection"))).clicked() {
                 self.selected.clear();
             }
             ui.separator();
@@ -714,35 +714,35 @@ impl UsageView {
         del: &mut Option<bool>,
     ) {
         if is_dir {
-            if ui.button("Ordner öffnen").clicked() {
+            if ui.button(t!("Ordner öffnen", "Open folder")).clicked() {
                 actions.push(UsageAction::OpenFolder(path.to_path_buf()));
                 ui.close();
             }
         } else {
-            if ui.button("Öffnen").clicked() {
+            if ui.button(t!("Öffnen", "Open")).clicked() {
                 actions.push(UsageAction::OpenFile(path.to_path_buf()));
                 ui.close();
             }
             if let Some(p) = path.parent() {
-                if ui.button("Enthaltenden Ordner öffnen").clicked() {
+                if ui.button(t!("Enthaltenden Ordner öffnen", "Open containing folder")).clicked() {
                     actions.push(UsageAction::OpenFolder(p.to_path_buf()));
                     ui.close();
                 }
             }
         }
-        if ui.button("Pfad kopieren").clicked() {
+        if ui.button(t!("Pfad kopieren", "Copy path")).clicked() {
             actions.push(UsageAction::CopyPath(path.to_string_lossy().into_owned()));
             ui.close();
         }
         if can_delete {
             ui.separator();
-            let what = if sel_count > 1 { format!(" ({sel_count} Elemente)") } else { String::new() };
-            if ui.button(format!("🗑 In Papierkorb{what}\tEntf")).clicked() {
+            let what = if sel_count > 1 { tf!(" ({sel_count} Elemente)", " ({sel_count} items)") } else { String::new() };
+            if ui.button(tf!("🗑 In Papierkorb{what}\tEntf", "🗑 Move to Recycle Bin{what}\tDel")).clicked() {
                 *del = Some(false);
                 ui.close();
             }
             if ui
-                .button(RichText::new(format!("Endgültig löschen{what}\tUmschalt+Entf")).color(Color32::from_rgb(0xE0, 0x5A, 0x5A)))
+                .button(RichText::new(tf!("Endgültig löschen{what}\tUmschalt+Entf", "Delete permanently{what}\tShift+Del")).color(Color32::from_rgb(0xE0, 0x5A, 0x5A)))
                 .clicked()
             {
                 *del = Some(true);
@@ -750,7 +750,7 @@ impl UsageView {
             }
         }
         ui.separator();
-        if ui.button("Eigenschaften").clicked() {
+        if ui.button(t!("Eigenschaften", "Properties")).clicked() {
             actions.push(UsageAction::Properties(path.to_path_buf()));
             ui.close();
         }
@@ -795,16 +795,16 @@ impl UsageView {
                     ui.strong("Name");
                 });
                 h.col(|ui| {
-                    ui.strong("Größe");
+                    ui.strong(t!("Größe", "Size"));
                 });
                 h.col(|ui| {
-                    ui.strong("Anteil");
+                    ui.strong(t!("Anteil", "Share"));
                 });
                 h.col(|ui| {
-                    ui.strong("Dateien");
+                    ui.strong(t!("Dateien", "Files"));
                 });
                 h.col(|ui| {
-                    ui.strong("Ordner");
+                    ui.strong(t!("Ordner", "Folders"));
                 });
             })
             .body(|body| {
@@ -824,7 +824,7 @@ impl UsageView {
                         }
                         Row::More(d, more) => {
                             let n = &tree.nodes[d];
-                            (None, n.depth + 1, format!("… {more} weitere, kleinere Dateien"), 0, 0, 0, n.size, false, false, false)
+                            (None, n.depth + 1, tf!("… {more} weitere, kleinere Dateien", "… {more} more, smaller files"), 0, 0, 0, n.size, false, false, false)
                         }
                     };
                     if let Some(k) = key {
@@ -871,7 +871,7 @@ impl UsageView {
                             let frac = if parent_size > 0 { size as f32 / parent_size as f32 } else { 0.0 };
                             let fill = if frac > 0.5 { Color32::from_rgb(0xD9, 0x48, 0x48) } else if frac > 0.2 { accent } else { accent.gamma_multiply(0.6) };
                             ui.add(egui::ProgressBar::new(frac).desired_width(90.0).desired_height(10.0).fill(fill));
-                            ui.label(RichText::new(format!("{:.1} %", frac * 100.0)).small());
+                            ui.label(RichText::new(tf!("{:.1} %", "{:.1}%", frac * 100.0)).small());
                         }
                     });
                     row.col(|ui| {
@@ -958,7 +958,7 @@ impl UsageView {
             .column(Column::initial(70.0))
             .column(Column::remainder().at_least(120.0).clip(true))
             .header(24.0, |mut h| {
-                for t in ["Datei", "Größe", "Anteil", "Ordner"] {
+                for t in [t!("Datei", "File"), t!("Größe", "Size"), t!("Anteil", "Share"), t!("Ordner", "Folder")] {
                     h.col(|ui| {
                         ui.strong(t);
                     });
@@ -982,7 +982,7 @@ impl UsageView {
                         });
                     });
                     row.col(|ui| {
-                        ui.label(RichText::new(format!("{:.2} %", f.size as f64 * 100.0 / total as f64)).weak());
+                        ui.label(RichText::new(tf!("{:.2} %", "{:.2}%", f.size as f64 * 100.0 / total as f64)).weak());
                     });
                     row.col(|ui| {
                         ui.add(egui::Label::new(RichText::new(tree.nodes[d].path.to_string_lossy()).weak()).selectable(false).truncate());
@@ -1057,36 +1057,36 @@ impl UsageView {
         }
         let mut do_delete: Option<bool> = None;
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(format!("Ausgewählt: {sel_count} ({})", format_size(sel_size))).strong());
-            if ui.add_enabled(sel_count > 0, egui::Button::new("🗑 In Papierkorb")).clicked() {
+            ui.label(RichText::new(tf!("Ausgewählt: {sel_count} ({})", "Selected: {sel_count} ({})", format_size(sel_size))).strong());
+            if ui.add_enabled(sel_count > 0, egui::Button::new(t!("🗑 In Papierkorb", "🗑 Move to Recycle Bin"))).clicked() {
                 do_delete = Some(false);
             }
             if ui
-                .add_enabled(sel_count > 0, egui::Button::new("Endgültig löschen"))
-                .on_hover_text("Gibt den Platz sofort frei")
+                .add_enabled(sel_count > 0, egui::Button::new(t!("Endgültig löschen", "Delete permanently")))
+                .on_hover_text(t!("Gibt den Platz sofort frei", "Frees the space right away"))
                 .clicked()
             {
                 do_delete = Some(true);
             }
-            if ui.button("Alle sicheren auswählen").clicked() {
+            if ui.button(t!("Alle sicheren auswählen", "Select all safe items")).clicked() {
                 for s in &self.suggestions {
                     if s.cat.safe() {
                         self.checked.insert(s.id);
                     }
                 }
             }
-            if ui.add_enabled(!self.checked.is_empty(), egui::Button::new("Auswahl leeren")).clicked() {
+            if ui.add_enabled(!self.checked.is_empty(), egui::Button::new(t!("Auswahl leeren", "Clear selection"))).clicked() {
                 self.checked.clear();
             }
         });
         ui.label(
-            RichText::new("Hinweis: Beim Papierkorb wird der Platz erst nach dem Leeren frei. Es wird nichts ohne Rückfrage gelöscht.")
+            RichText::new(t!("Hinweis: Beim Papierkorb wird der Platz erst nach dem Leeren frei. Es wird nichts ohne Rückfrage gelöscht.", "Note: With the Recycle Bin, space is only freed once you empty it. Nothing is deleted without asking."))
                 .small()
                 .weak(),
         );
         if !cleanup::is_admin() && self.suggestions.iter().any(|s| s.admin) {
             ui.label(
-                RichText::new("🛡 Mit „Admin“ markierte Vorschläge brauchen Administratorrechte – FerroFiles dazu als Administrator starten.")
+                RichText::new(t!("🛡 Mit „Admin“ markierte Vorschläge brauchen Administratorrechte – FerroFiles dazu als Administrator starten.", "🛡 Suggestions marked “Admin” need administrator rights. Run FerroFiles as administrator for them."))
                     .small()
                     .color(yellow),
             );
@@ -1100,7 +1100,7 @@ impl UsageView {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             for cat in Category::ALL {
                 let items: Vec<&cleanup::Suggestion> = self.suggestions.iter().filter(|s| s.cat == cat).collect();
-                let (badge, badge_col) = if cat.safe() { ("sicher", green) } else { ("prüfen", yellow) };
+                let (badge, badge_col) = if cat.safe() { (t!("sicher", "safe"), green) } else { (t!("prüfen", "check first"), yellow) };
                 if cat == Category::Duplicates {
                     let wasted: u64 = self.dup_groups.iter().flatten().map(|g| g.size * (g.files.len() as u64 - 1)).sum();
                     let head = format!("{} {} – {}", cat.icon(), cat.title(), format_size(wasted));
@@ -1116,19 +1116,19 @@ impl UsageView {
                                     ui.horizontal(|ui| {
                                         ui.spinner();
                                         if d.phase.load(Ordering::Relaxed) == 0 {
-                                            ui.label(format!(
-                                                "Vorprüfung: {} von {} gleich großen Dateien",
+                                            ui.label(tf!(
+                                                "Vorprüfung: {} von {} gleich großen Dateien", "First check: {} of {} files of equal size",
                                                 d.files_done.load(Ordering::Relaxed),
                                                 d.files_total.load(Ordering::Relaxed)
                                             ));
                                         } else {
-                                            ui.label(format!(
-                                                "Vergleiche Inhalte: {} von {}",
+                                            ui.label(tf!(
+                                                "Vergleiche Inhalte: {} von {}", "Comparing contents: {} of {}",
                                                 format_size(d.bytes_done.load(Ordering::Relaxed)),
                                                 format_size(d.bytes_total.load(Ordering::Relaxed))
                                             ));
                                         }
-                                        if ui.small_button("Abbrechen").clicked() {
+                                        if ui.small_button(t!("Abbrechen", "Cancel")).clicked() {
                                             cancel_dups = true;
                                         }
                                     });
@@ -1136,15 +1136,15 @@ impl UsageView {
                                 (Some(d), Some(groups)) => {
                                     if d.cancel.load(Ordering::Relaxed) {
                                         ui.horizontal(|ui| {
-                                            ui.label("Suche abgebrochen – Ergebnis unvollständig.");
-                                            if ui.small_button("Erneut suchen").clicked() {
+                                            ui.label(t!("Suche abgebrochen – Ergebnis unvollständig.", "Search cancelled, the results are incomplete."));
+                                            if ui.small_button(t!("Erneut suchen", "Search again")).clicked() {
                                                 restart_dups = true;
                                             }
                                         });
                                     }
                                     if groups.is_empty() {
-                                        ui.label(RichText::new("Keine doppelten Dateien ab 1 MB gefunden.").weak());
-                                    } else if ui.small_button("Alle Kopien auswählen").clicked() {
+                                        ui.label(RichText::new(t!("Keine doppelten Dateien ab 1 MB gefunden.", "No duplicate files of 1 MB or more found.")).weak());
+                                    } else if ui.small_button(t!("Alle Kopien auswählen", "Select all copies")).clicked() {
                                         for g in groups {
                                             for k in g.files.iter().skip(1) {
                                                 toggles.push((*k, true));
@@ -1161,8 +1161,8 @@ impl UsageView {
                                             }
                                             ui.label(RichText::new(&**name).strong());
                                             ui.label(
-                                                RichText::new(format!(
-                                                    "{} Kopien à {} – {} doppelt",
+                                                RichText::new(tf!(
+                                                    "{} Kopien à {} – {} doppelt", "{} copies of {} each – {} duplicated",
                                                     g.files.len(),
                                                     format_size(g.size),
                                                     format_size(g.size * (g.files.len() as u64 - 1))
@@ -1176,8 +1176,8 @@ impl UsageView {
                                             ui.horizontal(|ui| {
                                                 ui.add_space(22.0);
                                                 if n == 0 {
-                                                    ui.label(RichText::new("✔").color(green)).on_hover_text("Älteste Kopie – bleibt erhalten");
-                                                    let r = ui.add(egui::Label::new(RichText::new(format!("bleibt: {}", rel(&self.root, &path))).weak()).truncate());
+                                                    ui.label(RichText::new("✔").color(green)).on_hover_text(t!("Älteste Kopie – bleibt erhalten", "Oldest copy, will be kept"));
+                                                    let r = ui.add(egui::Label::new(RichText::new(tf!("bleibt: {}", "kept: {}", rel(&self.root, &path))).weak()).truncate());
                                                     path_menu(&r, &path, false, actions);
                                                 } else {
                                                     let mut on = self.checked.contains(k);
@@ -1192,7 +1192,7 @@ impl UsageView {
                                         }
                                     }
                                     if groups.len() > 300 {
-                                        ui.label(RichText::new(format!("… und {} weitere Gruppen", groups.len() - 300)).weak());
+                                        ui.label(RichText::new(tf!("… und {} weitere Gruppen", "… and {} more groups", groups.len() - 300)).weak());
                                     }
                                 }
                                 _ => {}
@@ -1205,7 +1205,7 @@ impl UsageView {
                 }
                 let total: u64 = items.iter().map(|s| s.size).sum();
                 let head = format!("{} {} – {}", cat.icon(), cat.title(), format_size(total));
-                let head = if items.len() > 1 { format!("{head}  ({} Einträge)", items.len()) } else { head };
+                let head = if items.len() > 1 { tf!("{head}  ({} Einträge)", "{head}  ({} items)", items.len()) } else { head };
                 egui::CollapsingHeader::new(RichText::new(head).strong())
                     .id_salt(("cat", cat as u8))
                     .default_open(items.len() <= 15)
@@ -1216,7 +1216,7 @@ impl UsageView {
                         });
                         let all_on = items.iter().all(|s| self.checked.contains(&s.id));
                         let mut all = all_on;
-                        if items.len() > 1 && ui.checkbox(&mut all, RichText::new("Alle in dieser Gruppe").small()).changed() {
+                        if items.len() > 1 && ui.checkbox(&mut all, RichText::new(t!("Alle in dieser Gruppe", "All in this group")).small()).changed() {
                             for s in &items {
                                 toggles.push((s.id, all));
                             }
@@ -1233,7 +1233,7 @@ impl UsageView {
                                 );
                                 if s.admin {
                                     ui.label(RichText::new("🛡 Admin").small().color(yellow))
-                                        .on_hover_text("Braucht Administratorrechte");
+                                        .on_hover_text(t!("Braucht Administratorrechte", "Needs administrator rights"));
                                 }
                                 let mut job = egui::text::LayoutJob::default();
                                 let style = ui.style().clone();
@@ -1244,7 +1244,7 @@ impl UsageView {
                             });
                         }
                         if items.len() > 300 {
-                            ui.label(RichText::new(format!("… und {} weitere", items.len() - 300)).weak());
+                            ui.label(RichText::new(tf!("… und {} weitere", "… and {} more", items.len() - 300)).weak());
                         }
                     });
             }
@@ -1261,12 +1261,12 @@ impl UsageView {
                 .collect();
             if !sys.is_empty() {
                 ui.add_space(8.0);
-                ui.label(RichText::new("ℹ Von Windows verwaltet (nicht löschbar)").strong());
+                ui.label(RichText::new(t!("ℹ Von Windows verwaltet (nicht löschbar)", "ℹ Managed by Windows (can’t be deleted)")).strong());
                 for (n, size) in sys {
                     let tip = match n.to_lowercase().as_str() {
-                        "hiberfil.sys" => "Ruhezustand/Schnellstart. Abschalten mit „powercfg /h off“ (als Administrator) gibt den Platz frei.",
-                        "pagefile.sys" => "Auslagerungsdatei. Größe unter Systemeigenschaften > Erweitert > Leistung > Virtueller Arbeitsspeicher.",
-                        _ => "Auslagerung für Store-Apps – von Windows verwaltet.",
+                        "hiberfil.sys" => t!("Ruhezustand/Schnellstart. Abschalten mit „powercfg /h off“ (als Administrator) gibt den Platz frei.", "Hibernation/fast startup. Turning it off with “powercfg /h off” (as administrator) frees the space."),
+                        "pagefile.sys" => t!("Auslagerungsdatei. Größe unter Systemeigenschaften > Erweitert > Leistung > Virtueller Arbeitsspeicher.", "Page file. Change its size under System Properties > Advanced > Performance > Virtual memory."),
+                        _ => t!("Auslagerung für Store-Apps – von Windows verwaltet.", "Swap file for Store apps, managed by Windows."),
                     };
                     ui.label(RichText::new(format!("{n}: {} – {tip}", format_size(size))).small().weak());
                 }
@@ -1308,7 +1308,7 @@ impl UsageView {
             .column(Column::initial(90.0))
             .column(Column::remainder().at_least(150.0))
             .header(24.0, |mut h| {
-                for t in ["Dateityp", "Größe", "Anzahl", "Anteil"] {
+                for t in [t!("Dateityp", "File type"), t!("Größe", "Size"), t!("Anzahl", "Count"), t!("Anteil", "Share")] {
                     h.col(|ui| {
                         ui.strong(t);
                     });
@@ -1322,7 +1322,7 @@ impl UsageView {
                         if let Some(t) = icons.by_ext(&ctx, &fake) {
                             ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), egui::vec2(18.0, 18.0))));
                         }
-                        ui.label(if ext.is_empty() { "(ohne Endung)".to_string() } else { format!(".{ext}") });
+                        ui.label(if ext.is_empty() { t!("(ohne Endung)", "(no extension)").to_string() } else { format!(".{ext}") });
                     });
                     row.col(|ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1335,7 +1335,7 @@ impl UsageView {
                     row.col(|ui| {
                         let frac = *size as f32 / total as f32;
                         ui.add(egui::ProgressBar::new(frac).desired_width(160.0).desired_height(10.0).fill(accent));
-                        ui.label(RichText::new(format!("{:.1} %", frac * 100.0)).small());
+                        ui.label(RichText::new(tf!("{:.1} %", "{:.1}%", frac * 100.0)).small());
                     });
                 });
             });
@@ -1355,16 +1355,16 @@ fn path_menu(r: &egui::Response, path: &Path, is_dir: bool, actions: &mut Vec<Us
     r.context_menu(|ui| {
         let folder = if is_dir { Some(path) } else { path.parent() };
         if let Some(f) = folder {
-            if ui.button("Ordner öffnen").clicked() {
+            if ui.button(t!("Ordner öffnen", "Open folder")).clicked() {
                 actions.push(UsageAction::OpenFolder(f.to_path_buf()));
                 ui.close();
             }
         }
-        if !is_dir && ui.button("Öffnen").clicked() {
+        if !is_dir && ui.button(t!("Öffnen", "Open")).clicked() {
             actions.push(UsageAction::OpenFile(path.to_path_buf()));
             ui.close();
         }
-        if ui.button("Pfad kopieren").clicked() {
+        if ui.button(t!("Pfad kopieren", "Copy path")).clicked() {
             actions.push(UsageAction::CopyPath(path.to_string_lossy().into_owned()));
             ui.close();
         }

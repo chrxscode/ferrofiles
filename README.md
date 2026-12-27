@@ -1,128 +1,125 @@
-<img src="assets/ferrofiles.png" width="96" alt="FerroFiles-Logo">
+<img src="assets/ferrofiles.png" width="96" alt="FerroFiles logo">
 
 # FerroFiles
 
-Schneller Dateimanager für Windows, geschrieben in Rust (egui/wgpu).
+[Deutsch](README.de.md)
 
-## Systemvoraussetzungen
+A fast file manager for Windows, written in Rust (egui/wgpu).
+
+![Two folders side by side, compared](assets/compare.png)
+
+## Requirements
 
 * Windows 10 / 11 (x64)
-* Windows Server 2016, 2019, 2022, 2025 – auch ohne Grafikkarte (RDP, VMs)
-* Keine Installation, kein Visual-C++-Redistributable nötig (statisch gelinkt)
+* Windows Server 2016, 2019, 2022, 2025, even without a graphics card (RDP, VMs)
+* No installation and no Visual C++ Redistributable needed (statically linked)
 
-## Portable-Version
+## Download
 
-`FerroFiles-portable-<version>.zip` entpacken und `FerroFiles.exe` starten.
-Liegt `portable.txt` neben der EXE, landen alle Einstellungen im Ordner `data`
-daneben (z. B. auf einem USB-Stick). Ohne diese Datei nutzt das Programm
-`%APPDATA%\FerroFiles`. Einstellungen der Vorgängerversionen „Ferrox“ und „CBS Explorer“ werden beim
-ersten Start automatisch übernommen.
+Get `FerroFiles.exe` or the portable ZIP from the [latest release](https://github.com/chrxscode/ferrofiles/releases/latest).
+The EXE is not signed, so Windows may ask for confirmation the first time you run it.
 
-## Start-Optionen
+**Portable version:** Unpack `FerroFiles-portable-<version>.zip` and run `FerroFiles.exe`.
+If `portable.txt` is next to the EXE, all settings are kept in the `data` folder beside it, for example on a USB stick.
+Without that file, FerroFiles uses `%APPDATA%\FerroFiles`.
 
-| Option | Wirkung |
+## Why is it faster than Windows Explorer?
+
+* **Parallel copying:** 8 threads copy small files at the same time (adjustable, 1–32).
+  This helps most on network shares (SMB) and SSDs.
+* **Large files unbuffered:** From 64 MiB (adjustable), files bypass the file system cache with `COPY_FILE_NO_BUFFERING`.
+  Throughput stays steady and memory is not flooded.
+* **One question instead of many:** Conflicts are counted first and decided once
+  (replace, replace older only, skip, keep both).
+* **Moving within a drive** is just a rename.
+* **Nothing blocks the window:** Loading folders, searching and copying run in background threads.
+* **ZIP files are extracted in parallel.**
+
+## Features
+
+* Tabs in each pane, dual-pane view
+* Breadcrumb address bar (click beside it to type a path; `%USERPROFILE%` and similar are resolved)
+* Sortable details view with natural sorting, instant filter, search in subfolders (`*`/`?`)
+* **⚡ Instant search** (Ctrl+Shift+F): matches from the whole drive as you type, or from all drives when started at “This PC”.
+  Several words narrow the results. Needs administrator rights and local NTFS drives
+* **“Glass” style** (Settings): dark, translucent window with tabs in the title bar. The blurred background needs Windows 11 (22H2 or later)
+* **English and German:** FerroFiles follows the Windows language. Change it in the settings
+* Open ZIP archives like folders; open, copy and extract files from them
+* Copy and paste works together with Windows Explorer (clipboard)
+* **Drag and drop** between panes, onto folders, tabs, the address bar and the sidebar, and to and from other programs.
+  Same drive moves, another drive copies; Ctrl forces copying, Shift forces moving, Esc cancels.
+  Files from other programs are copied (Shift moves them). ZIP contents can only be dragged within FerroFiles
+* **Undo** (Ctrl+Z, up to 50 steps per session): rename, move, copy, extract, Recycle Bin, new folder.
+  Never overwrites anything, and copies changed since then are kept. Replaced and permanently deleted files do not come back
+* **Windows context menu** (Shift+right-click or “Windows menu …”): 7-Zip, Send to, virus scanners and other programs
+* **File preview** (🖼 Preview or Alt+P): text, PDFs with page turning, pictures and anything Windows has a thumbnail for.
+  Files that are only in the cloud are not downloaded for it
+* **Rename several files** (select them, then F2): find and replace, or new names with number and date, and letter case.
+  Shows the new names first, never overwrites anything, and Ctrl+Z undoes it
+* Recycle Bin or permanent deletion, rename, new folder, properties, “Open with”
+* Refreshes automatically when a folder changes
+* Sidebar with quick access, pinned folders, and drives with their fill level
+* Dark mode, light mode, or follow Windows
+* **Folder comparison** (⚖ Compare): both panes are color-coded, including subfolders. Bring them in line with one click (only replaces older files)
+* **Storage analysis** (📊 Storage, or right-click a folder or drive): like TreeSize, with a folder tree by size,
+  largest files and file types. Delete the selection to the Recycle Bin or permanently.
+  Junctions are not followed. Run as administrator to include restricted system folders
+* **Cleanup suggestions** (💡 Suggestions tab in the storage analysis): temporary files, caches, Recycle Bin,
+  crash reports and old logs, Windows Update leftovers (green = safe), plus build folders of your own projects
+  (`node_modules`, Rust `target`, Unity `Library` …), old installers in Downloads, large old files and
+  **duplicate files** (same contents by checksum, the oldest copy is kept; program and game folders are left out).
+  Yellow = check first, never preselected. Nothing is deleted without asking
+
+## Command line options
+
+| Option | Effect |
 |---|---|
-| `FerroFiles.exe D:\Daten` | Startet direkt in einem Ordner |
-| `FerroFiles.exe D:\Quelle \\server\ziel --compare` | Zwei Ordner nebeneinander öffnen und sofort vergleichen |
-| `--software` | Erzwingt den CPU-Renderer (WARP), z. B. bei Grafikfehlern per RDP |
-| `WGPU_BACKEND=vulkan` | Anderes Grafik-Backend wählen (Standard: DX12) |
-
-## Warum schneller als der Windows Explorer?
-
-* **Paralleles Kopieren:** Kleine Dateien kopieren 8 Threads gleichzeitig (einstellbar 1–32).
-  Gerade bei Netzwerkfreigaben (SMB) und SSDs bringt das ein Vielfaches an Tempo.
-* **Große Dateien ungepuffert:** Ab 64 MiB (einstellbar) mit `COPY_FILE_NO_BUFFERING`
-  am Dateisystem-Cache vorbei. Der Durchsatz bleibt konstant, der RAM wird nicht geflutet.
-* **Eine Rückfrage statt vieler:** Konflikte werden vorab gezählt und einmal entschieden
-  (Ersetzen, nur ältere ersetzen, Überspringen, Beide behalten).
-* **Verschieben auf demselben Laufwerk** ist ein reines Umbenennen.
-* **Nichts blockiert die Oberfläche:** Ordner laden, Suchen und Kopieren laufen in Hintergrund-Threads.
-* **ZIP parallel entpacken:** jeder Thread dekomprimiert eigene Einträge.
-
-## Funktionen
-
-* Tabs je Spalte, Zweispalten-Ansicht (Dual Pane)
-* Breadcrumb-Adresszeile (Klick daneben = Pfad eintippen, `%USERPROFILE%` usw. wird aufgelöst)
-* Sortierbare Detailansicht mit natürlicher Sortierung, Sofort-Filter, rekursive Suche (`*`/`?`)
-* **⚡ Sofortsuche** (Strg+Umschalt+F): Treffer vom ganzen Laufwerk schon beim Tippen, von „Dieser PC“ aus auf allen Laufwerken.
-* **Design „Glas“** (Einstellungen): dunkles, durchscheinendes Fenster mit Tabs in der Titelleiste. Der unscharfe Hintergrund braucht Windows 11 (ab 22H2).
-  Mehrere Wörter grenzen ein, `*`/`?` gehen auch. Braucht Adminrechte und lokale NTFS-Laufwerke
-* ZIP-Archive wie Ordner öffnen, Dateien daraus öffnen, kopieren und entpacken
-* Kopieren/Einfügen kompatibel mit dem Windows Explorer (Zwischenablage)
-* **Ziehen & Ablegen** zwischen Spalten, auf Ordner, Tabs, Adresszeile und Seitenleiste sowie von und zu anderen Programmen.
-  Gleiches Laufwerk verschiebt, anderes kopiert; Strg erzwingt Kopieren, Umschalt Verschieben, Esc bricht ab.
-  Aus anderen Programmen wird kopiert (Umschalt verschiebt). ZIP-Inhalte lassen sich nur innerhalb von FerroFiles ziehen
-* **Rückgängig** (Strg+Z, bis zu 50 Schritte je Sitzung): Umbenennen, Verschieben, Kopieren, Entpacken, Papierkorb, neuer Ordner.
-  Überschreibt nie etwas; seitdem geänderte Kopien bleiben erhalten. Ersetzte und endgültig gelöschte Dateien kommen nicht zurück
-* **Windows-Kontextmenü** (Umschalt+Rechtsklick oder „Windows-Menü …“): 7-Zip, Senden an, Virenscanner und andere Programme.
-  Ausschneiden, Kopieren, Löschen und Einfügen daraus übernimmt FerroFiles, damit Strg+Z funktioniert
-* **Dateivorschau** (🖼 Vorschau oder Alt+P): Texte, PDFs zum Blättern, Bilder und alles, wofür Windows eine Miniatur kennt.
-  Lädt im Hintergrund; Dateien, die nur in der Cloud liegen, werden dafür nicht heruntergeladen
-* **Mehrere umbenennen** (markieren, dann F2): Suchen und Ersetzen oder neue Namen mit Nummer und Datum, Groß-/Kleinschreibung.
-  Zeigt die neuen Namen vorab, überschreibt nie etwas und lässt sich mit Strg+Z rückgängig machen
-* Papierkorb oder endgültig löschen, Umbenennen, Neuer Ordner, Eigenschaften-Dialog, „Öffnen mit"
-* Automatisches Aktualisieren bei Änderungen im Ordner
-* Seitenleiste mit Schnellzugriff, angehefteten Ordnern und Laufwerken samt Füllstand
-* Dark Mode, Light Mode oder Windows-Einstellung folgen
-* **Ordnervergleich** (⚖ Vergleichen): beide Spalten farbig markiert, inkl. Unterordnern; Angleichen per Klick (ersetzt nur ältere Dateien)
-* **Speicheranalyse** (📊 Speicher, oder Rechtsklick auf Ordner/Laufwerk): wie TreeSize – Ordnerbaum nach Größe,
-  größte Dateien, Dateitypen; Auswahl (Strg+Klick) per Rechtsklick, Knopf oder Entf / Umschalt+Entf in den Papierkorb oder endgültig löschen.
-  Verknüpfungspunkte (Junctions) werden nicht verfolgt. Für Systemordner ohne Zugriff als Administrator starten.
-* **Löschvorschläge** (Reiter 💡 Vorschläge in der Speicheranalyse): temporäre Dateien, Caches, Papierkorb,
-  Absturzberichte und alte Protokolle, Windows-Update-Reste (grün = sicher, vorausgewählt), dazu
-  Build-Ordner eigener Projekte (`node_modules`, Rust-`target`, Unity-`Library` …), alte Installer in Downloads,
-  große alte Dateien und **doppelte Dateien** (gleicher Inhalt per Prüfsumme, die älteste Kopie bleibt;
-  Programm- und Spieleordner werden ausgelassen). Gelb = bitte prüfen, nie vorausgewählt.
-  Gelöscht wird nur nach Rückfrage.
+| `FerroFiles.exe D:\Data` | Opens a folder right away |
+| `FerroFiles.exe D:\Source \\server\target --compare` | Opens two folders side by side and compares them |
+| `--software` | Forces the CPU renderer (WARP), for example when graphics fail over RDP |
+| `WGPU_BACKEND=vulkan` | Chooses another graphics backend (default: DX12) |
 
 ## Updates
 
-FerroFiles sucht beim Start im Hintergrund nach einer neuen Version (GitHub-Releases von
-[chrxscode/ferrofiles](https://github.com/chrxscode/ferrofiles/releases)); von Hand über **ℹ → Nach Updates suchen**.
-Gibt es eine, zeigt FerroFiles die Neuerungen und fragt nach. Erst nach Bestätigung wird die neue `FerroFiles.exe`
-geladen, auf Größe und SHA-256-Prüfsumme geprüft, gegen die laufende EXE getauscht und FerroFiles neu gestartet –
-Einstellungen und Tabs bleiben erhalten. Liegt FerroFiles in einem Ordner ohne Schreibrechte (z. B. Programme),
-das Update einmal mit „Als Administrator ausführen“ starten. Abschalten: ℹ oder ⚙ → „Beim Start suchen“.
+When it starts, FerroFiles checks for a new version in the background (GitHub releases of this project).
+You can also check yourself under **ℹ → Check for updates**. If there is one, FerroFiles shows what is new and asks.
+Only after you agree does it download the new `FerroFiles.exe`, check its size and SHA-256 checksum, replace itself and restart.
+Settings and tabs are kept. If FerroFiles is in a folder you can’t write to (such as Program Files), run it as administrator once for the update.
+To turn the check off: ℹ or ⚙ → “Check at start”.
 
-## Administratorrechte
+## Administrator rights
 
-Startet FerroFiles ohne Adminrechte, fragt es, ob es sich als Administrator neu starten soll (UAC-Abfrage) –
-sonst klappen z. B. Änderungen in Systemordnern oder das Bereinigen von Windows-Update-Resten nicht.
-„Nicht mehr fragen“ schaltet die Frage ab; über ℹ lässt sie sich wieder einschalten oder FerroFiles jederzeit
-als Administrator neu starten. Als Administrator funktioniert Ziehen & Ablegen aus dem normalen Explorer
-nicht (Windows-Sicherheit).
+Without administrator rights, FerroFiles asks at start whether it should restart as administrator (UAC prompt).
+Otherwise, changes in system folders or cleaning up Windows Update leftovers are not possible.
+“Don’t ask again” turns the question off; you can turn it back on under ℹ.
+As administrator, dragging files from the normal Explorer does not work (Windows security).
 
-## Tastenkürzel
+## Keyboard shortcuts
 
-| Taste | Aktion |
+| Key | Action |
 |---|---|
-| Strg+T / Strg+W | Tab öffnen / schließen |
-| Strg+Tab | Nächster Tab |
-| Strg+L | Adresse eingeben |
-| Strg+Umschalt+F | Sofortsuche ein/aus |
-| Strg+F | Filter; Enter darin = Unterordner durchsuchen, Esc beendet |
-| Strg+C / X / V | Kopieren / Ausschneiden / Einfügen |
-| Strg+Z | Letzten Vorgang rückgängig machen |
-| F5 / F6 | In andere Spalte kopieren / verschieben (Zweispaltig), sonst F5 = Aktualisieren |
-| Tab | Spalte wechseln |
-| F2 | Umbenennen, bei mehreren markierten Elementen alle auf einmal |
-| F7, Strg+Umschalt+N | Neuer Ordner |
-| Entf / Umschalt+Entf | Papierkorb / endgültig löschen |
-| Alt+← / → / ↑, Rücktaste | Zurück / Vor / Übergeordneter Ordner |
-| Alt+P | Dateivorschau ein / aus |
-| Buchstaben tippen | Zum passenden Eintrag springen |
+| Ctrl+T / Ctrl+W | Open / close tab |
+| Ctrl+Tab | Next tab |
+| Ctrl+L | Type an address |
+| Ctrl+Shift+F | Instant search on/off |
+| Ctrl+F | Filter; Enter searches subfolders, Esc ends the search |
+| Ctrl+C / X / V | Copy / cut / paste |
+| Ctrl+Z | Undo the last operation |
+| F5 / F6 | Copy / move to the other pane (dual pane), otherwise F5 = refresh |
+| Tab | Switch panes |
+| F2 | Rename; with several items selected, all at once |
+| F7, Ctrl+Shift+N | New folder |
+| Del / Shift+Del | Recycle Bin / delete permanently |
+| Alt+← / → / ↑, Backspace | Back / forward / up one folder |
+| Alt+P | File preview on/off |
+| Type letters | Jump to the matching item |
 
-## Bauen
+## Building
 
 ```powershell
 cargo build --release              # target\release\FerroFiles.exe
 .\build-portable.ps1                # dist\FerroFiles-portable-<version>.zip
-cargo test --release                # Tests inkl. Kopier-Engine
-python scripts\make_icon.py         # Icon neu erzeugen (assets\ferrofiles.ico/.png, braucht Pillow)
+cargo test --release                # tests, including the copy engine
 ```
 
-### Neue Version veröffentlichen
-
-1. Version in `Cargo.toml` erhöhen und committen.
-2. `.\release.ps1 -Notes "Was ist neu"` – baut, pusht, setzt das Tag `v<version>` und lädt
-   `FerroFiles.exe` (für den Updater) und das Portable-ZIP als GitHub-Release hoch.
+Sister project: [FerroTasks](https://github.com/chrxscode/ferrotasks), a task manager with the same design.

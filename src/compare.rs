@@ -51,15 +51,15 @@ impl CmpState {
 
     pub fn label(self) -> &'static str {
         match self {
-            CmpState::OnlyHere => "fehlt drüben",
-            CmpState::Newer => "neuer",
-            CmpState::Older => "älter",
-            CmpState::DiffSize => "andere Größe",
-            CmpState::Same => "gleich",
-            CmpState::DirBoth => "Inhalt wird verglichen …",
-            CmpState::DirSame => "gleich (inkl. Inhalt)",
-            CmpState::DirDiffers => "Inhalt abweichend",
-            CmpState::TypeClash => "Datei/Ordner-Konflikt",
+            CmpState::OnlyHere => t!("fehlt drüben", "only here"),
+            CmpState::Newer => t!("neuer", "newer"),
+            CmpState::Older => t!("älter", "older"),
+            CmpState::DiffSize => t!("andere Größe", "different size"),
+            CmpState::Same => t!("gleich", "identical"),
+            CmpState::DirBoth => t!("Inhalt wird verglichen …", "comparing contents …"),
+            CmpState::DirSame => t!("gleich (inkl. Inhalt)", "identical (including contents)"),
+            CmpState::DirDiffers => t!("Inhalt abweichend", "contents differ"),
+            CmpState::TypeClash => t!("Datei/Ordner-Konflikt", "file/folder conflict"),
         }
     }
 
@@ -120,22 +120,22 @@ impl DirDiff {
         let (missing, newer, older) = self.for_side(side);
         let mut parts = Vec::new();
         if missing > 0 {
-            parts.push(format!("{missing} fehlen drüben"));
+            parts.push(tf!("{missing} fehlen drüben", "{missing} only here"));
         }
         if newer > 0 {
-            parts.push(format!("{newer} neuer"));
+            parts.push(tf!("{newer} neuer", "{newer} newer"));
         }
         let (other_missing, _, _) = self.for_side(1 - side);
         if other_missing > 0 {
-            parts.push(format!("{other_missing} fehlen hier"));
+            parts.push(tf!("{other_missing} fehlen hier", "{other_missing} missing here"));
         }
         if older > 0 {
-            parts.push(format!("{older} älter"));
+            parts.push(tf!("{older} älter", "{older} older"));
         }
         if self.diff_size > 0 {
-            parts.push(format!("{} andere Größe", self.diff_size));
+            parts.push(tf!("{} andere Größe", "{} different size", self.diff_size));
         }
-        format!("Inhalt: {}", parts.join(" · "))
+        tf!("Inhalt: {}", "Contents: {}", parts.join(" · "))
     }
 }
 

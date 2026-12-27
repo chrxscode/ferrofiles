@@ -107,7 +107,7 @@ impl Updater {
             let next = match fetch_latest() {
                 Ok(r) if is_newer(&r.version, &current_version()) => State::Available(r),
                 Ok(_) => State::UpToDate,
-                Err(e) => State::Failed(format!("Update-Prüfung fehlgeschlagen: {e}")),
+                Err(e) => State::Failed(tf!("Update-Prüfung fehlgeschlagen: {e}", "Checking for updates failed: {e}")),
             };
             crate::log(&format!("Update-Prüfung: {next:?}").chars().take(300).collect::<String>());
             *state.lock().unwrap() = next;
@@ -164,8 +164,8 @@ fn fetch_latest() -> Result<Release, String> {
         .header("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| match e {
-            ureq::Error::StatusCode(404) => "noch keine Version veröffentlicht".to_string(),
-            ureq::Error::StatusCode(403) => "GitHub-Anfragelimit erreicht, später erneut versuchen".to_string(),
+            ureq::Error::StatusCode(404) => t!("noch keine Version veröffentlicht", "no version has been published yet").to_string(),
+            ureq::Error::StatusCode(403) => t!("GitHub-Anfragelimit erreicht, später erneut versuchen", "GitHub’s request limit was reached, try again later").to_string(),
             e => e.to_string(),
         })?;
     let text = resp.body_mut().read_to_string().map_err(|e| e.to_string())?;
@@ -173,8 +173,8 @@ fn fetch_latest() -> Result<Release, String> {
 }
 
 fn parse_release(json: &str) -> Result<Release, String> {
-    let v: serde_json::Value = serde_json::from_str(json.trim_start_matches('\u{feff}')).map_err(|e| format!("Antwort unlesbar: {e}"))?;
-    let tag = v["tag_name"].as_str().ok_or("Antwort ohne Versionsnummer")?;
+    let v: serde_json::Value = serde_json::from_str(json.trim_start_matches('\u{feff}')).map_err(|e| tf!("Antwort unlesbar: {e}", "Unreadable response: {e}"))?;
+    let tag = v["tag_name"].as_str().ok_or(t!("Antwort ohne Versionsnummer", "The response has no version number"))?;
     let version = tag.trim_start_matches(['v', 'V']).to_string();
     let assets = v["assets"].as_array().cloned().unwrap_or_default();
     let name_of = |a: &serde_json::Value| a["name"].as_str().unwrap_or("").to_lowercase();
@@ -182,11 +182,11 @@ fn parse_release(json: &str) -> Result<Release, String> {
         .iter()
         .find(|a| name_of(a) == "ferrofiles.exe")
         .or_else(|| assets.iter().find(|a| name_of(a).ends_with(".exe")))
-        .ok_or_else(|| format!("Version {version} enthält keine FerroFiles.exe"))?;
+        .ok_or_else(|| tf!("Version {version} enthält keine FerroFiles.exe", "Version {version} contains no FerroFiles.exe"))?;
     Ok(Release {
         notes: v["body"].as_str().unwrap_or("").trim().to_string(),
         page: v["html_url"].as_str().map(str::to_string).unwrap_or_else(releases_page),
-        asset_url: asset["browser_download_url"].as_str().ok_or("Download-Adresse fehlt")?.to_string(),
+        asset_url: asset["browser_download_url"].as_str().ok_or(t!("Download-Adresse fehlt", "The download address is missing"))?.to_string(),
         asset_size: asset["size"].as_u64().unwrap_or(0),
         sha256: asset["digest"]
             .as_str()
@@ -216,16 +216,16 @@ fn old_path(exe: &Path) -> PathBuf {
 }
 
 fn download_and_replace(rel: &Release, done: &AtomicU64, total: &AtomicU64, ctx: &egui::Context) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| format!("Eigener Pfad unbekannt: {e}"))?;
+    let exe = std::env::current_exe().map_err(|e| tf!("Eigener Pfad unbekannt: {e}", "Own path unknown: {e}"))?;
     let new = exe.with_extension("exe.new");
     let no_rights = |e: std::io::Error| {
         if e.kind() == std::io::ErrorKind::PermissionDenied {
-            format!(
-                "Keine Schreibrechte in {}.\nFerroFiles einmal als Administrator starten und das Update dort ausführen.",
+            tf!(
+                "Keine Schreibrechte in {}.\nFerroFiles einmal als Administrator starten und das Update dort ausführen.", "No permission to write to {}.\nStart FerroFiles as administrator once and run the update there.",
                 exe.parent().map(|p| p.display().to_string()).unwrap_or_default()
             )
         } else {
-            format!("Datei konnte nicht geschrieben werden: {e}")
+            tf!("Datei konnte nicht geschrieben werden: {e}", "The file could not be written: {e}")
         }
     };
 
@@ -233,7 +233,7 @@ fn download_and_replace(rel: &Release, done: &AtomicU64, total: &AtomicU64, ctx:
     //    das Umbenennen sicher klappt und fehlende Rechte sofort auffallen).
     let mut file = std::fs::File::create(&new).map_err(no_rights)?;
     let result = (|| -> Result<(), String> {
-        let resp = agent().get(&rel.asset_url).call().map_err(|e| format!("Download fehlgeschlagen: {e}"))?;
+        let resp = agent().get(&rel.asset_url).call().map_err(|e| tf!("Download fehlgeschlagen: {e}", "Download failed: {e}"))?;
         if let Some(len) = resp.body().content_length() {
             total.store(len, Ordering::SeqCst);
         }
@@ -242,7 +242,7 @@ fn download_and_replace(rel: &Release, done: &AtomicU64, total: &AtomicU64, ctx:
         let mut buf = vec![0u8; 256 * 1024];
         let mut head = Vec::new();
         loop {
-            let n = reader.read(&mut buf).map_err(|e| format!("Download abgebrochen: {e}"))?;
+            let n = reader.read(&mut buf).map_err(|e| tf!("Download abgebrochen: {e}", "Download interrupted: {e}"))?;
             if n == 0 {
                 break;
             }
@@ -258,15 +258,15 @@ fn download_and_replace(rel: &Release, done: &AtomicU64, total: &AtomicU64, ctx:
         // 2. Prüfen: vollständig, Windows-Programm, Prüfsumme stimmt.
         let got = done.load(Ordering::SeqCst);
         if rel.asset_size > 0 && got != rel.asset_size {
-            return Err(format!("Download unvollständig ({got} von {} Bytes)", rel.asset_size));
+            return Err(tf!("Download unvollständig ({got} von {} Bytes)", "Download incomplete ({got} of {} bytes)", rel.asset_size));
         }
         if !head.starts_with(b"MZ") {
-            return Err("Heruntergeladene Datei ist kein Windows-Programm".into());
+            return Err(t!("Heruntergeladene Datei ist kein Windows-Programm", "The downloaded file is not a Windows program").into());
         }
         if let Some(want) = &rel.sha256 {
             let have: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
             if &have != want {
-                return Err("Prüfsumme stimmt nicht – Download beschädigt".into());
+                return Err(t!("Prüfsumme stimmt nicht – Download beschädigt", "The checksum does not match, the download is damaged").into());
             }
         }
         Ok(())
@@ -288,7 +288,7 @@ fn download_and_replace(rel: &Release, done: &AtomicU64, total: &AtomicU64, ctx:
         // Zurückrollen, damit die alte Version startfähig bleibt.
         let _ = std::fs::rename(&old, &exe);
         let _ = std::fs::remove_file(&new);
-        return Err(format!("Neue Version konnte nicht eingesetzt werden: {e}"));
+        return Err(tf!("Neue Version konnte nicht eingesetzt werden: {e}", "The new version could not be put in place: {e}"));
     }
     Ok(())
 }

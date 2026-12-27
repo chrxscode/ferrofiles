@@ -314,7 +314,7 @@ struct Volume {
 
 impl Volume {
     fn build(letter: char, progress: &Progress) -> Result<Self, String> {
-        let fail = |e: windows::core::Error| format!("Laufwerk {letter}: lässt sich nicht einlesen ({})", e.message());
+        let fail = |e: windows::core::Error| tf!("Laufwerk {letter}: lässt sich nicht einlesen ({})", "Drive {letter}: can’t be read ({})", e.message());
         let h = VolumeHandle::open(letter).map_err(fail)?;
         // Position vor dem Einlesen merken: Was sich währenddessen ändert,
         // holt das erste Aktualisieren nach.
@@ -518,7 +518,7 @@ fn refresh(volumes: &mut HashMap<char, Volume>, drives: &[char], progress: &Prog
                     volumes.insert(d, v);
                 }
                 Ok((_, Err(e))) => errors.push(e),
-                Err(_) => errors.push("Einlesen abgebrochen".into()),
+                Err(_) => errors.push(t!("Einlesen abgebrochen", "Reading was interrupted").into()),
             }
         }
     });
@@ -562,10 +562,10 @@ fn answer(volumes: &HashMap<char, Volume>, req: &Request, errors: Vec<String>, c
     best.sort();
     let took = started.elapsed();
 
-    let mut note = if total > LIMIT { format!("{} von {} Treffern", thousands(LIMIT), thousands(total)) } else { format!("{} Treffer", thousands(total)) };
+    let mut note = if total > LIMIT { tf!("{} von {} Treffern", "{} of {} matches", thousands(LIMIT), thousands(total)) } else { tf!("{} Treffer", "{} matches", thousands(total)) };
     note.push_str(&format!(" in {} ms", took.as_millis().max(1)));
     if hidden > 0 {
-        note.push_str(&format!(" · {} versteckte ausgeblendet", thousands(hidden)));
+        note.push_str(&tf!(" · {} versteckte ausgeblendet", " · {} hidden files not shown", thousands(hidden)));
     }
     for e in &errors {
         note.push_str(&format!(" · {e}"));
@@ -594,7 +594,7 @@ pub fn thousands(n: usize) -> String {
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
         if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push('.');
+            out.push(if crate::lang::english() { ',' } else { '.' });
         }
         out.push(c);
     }

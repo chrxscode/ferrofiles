@@ -9,10 +9,10 @@ fn main() {
     let mut res = winresource::WindowsResource::new();
     res.set_icon("assets/ferrofiles.ico")
         .set("ProductName", "FerroFiles")
-        .set("FileDescription", "FerroFiles – schneller Dateimanager")
+        .set("FileDescription", "FerroFiles")
         .set("InternalName", "FerroFiles")
         .set("OriginalFilename", "FerroFiles.exe")
-        .set("LegalCopyright", "MIT-Lizenz");
+        .set("LegalCopyright", "MIT License");
     if let Err(e) = res.compile() {
         // Ohne Resource-Compiler trotzdem bauen – nur eben ohne EXE-Icon.
         println!("cargo:warning=Icon konnte nicht eingebettet werden: {e}");

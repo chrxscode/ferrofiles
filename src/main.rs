@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[macro_use]
+mod lang;
 mod app;
 mod archive;
 mod cleanup;
@@ -15,6 +17,8 @@ mod notes;
 mod preview;
 mod rename;
 mod instant;
+#[cfg(debug_assertions)]
+mod script;
 mod search;
 mod settings;
 mod shellmenu;
@@ -29,8 +33,9 @@ use eframe::wgpu;
 use std::sync::Arc;
 
 fn main() {
+    lang::from_windows();
     std::panic::set_hook(Box::new(|info| {
-        let msg = format!("Programmfehler: {info}");
+        let msg = tf!("Programmfehler: {info}", "Program error: {info}");
         log(&msg);
         message_box(&format!("{msg}\n\nLog: {}", log_path().display()));
     }));
@@ -81,9 +86,12 @@ fn main() {
             }
         }
     }
-    message_box(&format!(
+    message_box(&tf!(
         "FerroFiles konnte die Oberfläche nicht starten.\n\n{last_err}\n\n\
          Unterstützt werden Windows 10/11 und Windows Server 2016 oder neuer mit Desktopdarstellung.\n\
+         Log: {}",
+        "FerroFiles could not start its window.\n\n{last_err}\n\n\
+         Windows 10/11 and Windows Server 2016 or later with the desktop experience are supported.\n\
          Log: {}",
         log_path().display()
     ));
@@ -124,6 +132,10 @@ fn run(backends: wgpu::Backends, force_software: bool, start_path: Vec<std::path
         ..Default::default()
     };
 
+    #[cfg(debug_assertions)]
+    let focus = !script::active();
+    #[cfg(not(debug_assertions))]
+    let focus = true;
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("FerroFiles")
@@ -133,6 +145,7 @@ fn run(backends: wgpu::Backends, force_software: bool, start_path: Vec<std::path
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([640.0, 400.0])
             .with_transparent(glass)
+            .with_active(focus)
             .with_decorations(!glass)
             .with_drag_and_drop(true),
         renderer: eframe::Renderer::Wgpu,
@@ -259,5 +272,5 @@ fn pick_adapter(
         .into_iter()
         .max_by_key(|a| rank(a))
         .cloned()
-        .ok_or_else(|| "Kein Grafikadapter gefunden (auch kein WARP).".to_string())
+        .ok_or_else(|| t!("Kein Grafikadapter gefunden (auch kein WARP).", "No graphics adapter found (not even WARP).").to_string())
 }

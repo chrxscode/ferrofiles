@@ -44,15 +44,15 @@ impl Category {
 
     pub fn title(self) -> &'static str {
         match self {
-            Category::Temp => "Temporäre Dateien",
-            Category::Cache => "Caches (Browser, Programme)",
-            Category::RecycleBin => "Papierkorb",
-            Category::Dumps => "Absturzberichte und alte Protokolle",
-            Category::WindowsLeftovers => "Windows-Update-Reste",
-            Category::DevBuild => "Entwickler-Ordner (Build, Abhängigkeiten)",
-            Category::OldDownloads => "Alte Installer und Archive in Downloads",
-            Category::LargeOld => "Große, lange unveränderte Dateien",
-            Category::Duplicates => "Doppelte Dateien",
+            Category::Temp => t!("Temporäre Dateien", "Temporary files"),
+            Category::Cache => t!("Caches (Browser, Programme)", "Caches (browsers, programs)"),
+            Category::RecycleBin => t!("Papierkorb", "Recycle Bin"),
+            Category::Dumps => t!("Absturzberichte und alte Protokolle", "Crash reports and old logs"),
+            Category::WindowsLeftovers => t!("Windows-Update-Reste", "Windows Update leftovers"),
+            Category::DevBuild => t!("Entwickler-Ordner (Build, Abhängigkeiten)", "Developer folders (builds, dependencies)"),
+            Category::OldDownloads => t!("Alte Installer und Archive in Downloads", "Old installers and archives in Downloads"),
+            Category::LargeOld => t!("Große, lange unveränderte Dateien", "Large files not changed for a long time"),
+            Category::Duplicates => t!("Doppelte Dateien", "Duplicate files"),
         }
     }
 
@@ -86,15 +86,15 @@ impl Category {
 
     pub fn hint(self) -> &'static str {
         match self {
-            Category::Temp => "Nur Einträge, die seit mindestens einem Tag unverändert sind. Gerade benutzte Dateien werden übersprungen.",
-            Category::Cache => "Wird bei Bedarf automatisch neu angelegt. Den Browser bzw. das Programm vorher schließen.",
-            Category::RecycleBin => "Leert den Papierkorb des Laufwerks endgültig (Windows fragt noch einmal nach).",
-            Category::Dumps => "Speicherabbilder nach Abstürzen und alte Protokolldateien – nur für Fehleranalysen nützlich.",
-            Category::WindowsLeftovers => "Reste von Windows-Upgrades und bereits installierte Update-Downloads. Braucht Administratorrechte.",
-            Category::DevBuild => "Lässt sich mit dem Build-Werkzeug wiederherstellen (npm install, cargo build …) – kostet aber Zeit.",
-            Category::OldDownloads => "Installationsdateien und Archive, die seit über 90 Tagen unverändert sind.",
-            Category::LargeOld => "Über 500 MB und seit über einem Jahr unverändert. Bitte einzeln prüfen.",
-            Category::Duplicates => "Inhaltlich identische Dateien. Die älteste Kopie bleibt immer erhalten. Vorsicht bei Dateien, die ein Programm oder Spiel braucht.",
+            Category::Temp => t!("Nur Einträge, die seit mindestens einem Tag unverändert sind. Gerade benutzte Dateien werden übersprungen.", "Only items that have not changed for at least a day. Files in use are skipped."),
+            Category::Cache => t!("Wird bei Bedarf automatisch neu angelegt. Den Browser bzw. das Programm vorher schließen.", "Recreated automatically when needed. Close the browser or program first."),
+            Category::RecycleBin => t!("Leert den Papierkorb des Laufwerks endgültig (Windows fragt noch einmal nach).", "Permanently empties the drive’s Recycle Bin (Windows asks once more)."),
+            Category::Dumps => t!("Speicherabbilder nach Abstürzen und alte Protokolldateien – nur für Fehleranalysen nützlich.", "Memory dumps from crashes and old log files. Only useful for troubleshooting."),
+            Category::WindowsLeftovers => t!("Reste von Windows-Upgrades und bereits installierte Update-Downloads. Braucht Administratorrechte.", "Leftovers from Windows upgrades and downloads of updates already installed. Needs administrator rights."),
+            Category::DevBuild => t!("Lässt sich mit dem Build-Werkzeug wiederherstellen (npm install, cargo build …) – kostet aber Zeit.", "Can be restored with the build tool (npm install, cargo build …), but that takes time."),
+            Category::OldDownloads => t!("Installationsdateien und Archive, die seit über 90 Tagen unverändert sind.", "Installers and archives that have not changed for more than 90 days."),
+            Category::LargeOld => t!("Über 500 MB und seit über einem Jahr unverändert. Bitte einzeln prüfen.", "Over 500 MB and not changed for more than a year. Please check each one."),
+            Category::Duplicates => t!("Inhaltlich identische Dateien. Die älteste Kopie bleibt immer erhalten. Vorsicht bei Dateien, die ein Programm oder Spiel braucht.", "Files with identical contents. The oldest copy is always kept. Be careful with files that a program or game needs."),
         }
     }
 }
@@ -260,7 +260,7 @@ impl Walk<'_> {
             path: node.path.clone(),
             keys,
             size,
-            reason: format!("{reason} ({count} Einträge)"),
+            reason: tf!("{reason} ({count} Einträge)", "{reason} ({count} items)"),
             admin,
             special: None,
         });
@@ -286,7 +286,7 @@ impl Walk<'_> {
                     path: drive.clone(),
                     keys: vec![RowKey::Dir(id)],
                     size: node.size,
-                    reason: format!("Papierkorb von {} leeren", drive.display()),
+                    reason: tf!("Papierkorb von {} leeren", "Empty the Recycle Bin of {}", drive.display()),
                     admin: false,
                     special: Some(Special::EmptyRecycleBin),
                 });
@@ -295,20 +295,20 @@ impl Walk<'_> {
         }
         if p.ends_with(r"\appdata\local\temp") || p == format!(r"{}\temp", self.k.windir) {
             let admin = under(&p, &self.k.windir) && admin_needed;
-            self.contents(Category::Temp, id, 1, "Temporärer Ordner", admin);
+            self.contents(Category::Temp, id, 1, t!("Temporärer Ordner", "Temporary folder"), admin);
             return;
         }
         if p == format!(r"{}\softwaredistribution\download", self.k.windir) {
-            self.contents(Category::WindowsLeftovers, id, 0, "Heruntergeladene, bereits installierte Updates", admin_needed);
+            self.contents(Category::WindowsLeftovers, id, 0, t!("Heruntergeladene, bereits installierte Updates", "Downloaded updates that are already installed"), admin_needed);
             return;
         }
         if node.depth == 1 && matches!(name.as_str(), "windows.old" | "$windows.~bt" | "$windows.~ws" | "$getcurrent") {
-            self.dir(Category::WindowsLeftovers, id, "Reste eines Windows-Upgrades", admin_needed, 1);
+            self.dir(Category::WindowsLeftovers, id, t!("Reste eines Windows-Upgrades", "Leftovers from a Windows upgrade"), admin_needed, 1);
             return;
         }
         if matches!(name.as_str(), "crashdumps" | "livekernelreports" | "minidump") {
             let admin = under(&p, &self.k.windir) && admin_needed;
-            self.dir(Category::Dumps, id, "Ordner mit Absturzberichten", admin, MIB);
+            self.dir(Category::Dumps, id, t!("Ordner mit Absturzberichten", "Folder with crash reports"), admin, MIB);
             return;
         }
         // Build-Ordner nur in eigenen Projekten vorschlagen – nie in installierten
@@ -328,7 +328,7 @@ impl Walk<'_> {
                     | "grshadercache" | "inetcache" | "npm-cache" | "_cacache"
             )
         {
-            self.dir(Category::Cache, id, "Zwischenspeicher", false, MIB);
+            self.dir(Category::Cache, id, t!("Zwischenspeicher", "Cache"), false, MIB);
             return;
         }
 
@@ -350,17 +350,17 @@ impl Walk<'_> {
             }
             if matches!(e.as_str(), "dmp" | "mdmp" | "hdmp") && f.size >= MIB {
                 let admin = system && admin_needed;
-                self.file(Category::Dumps, id, i, "Speicherabbild nach einem Absturz", admin);
+                self.file(Category::Dumps, id, i, t!("Speicherabbild nach einem Absturz", "Memory dump from a crash"), admin);
             } else if e == "log" && f.size >= MIB && age > 30 {
                 let admin = system && admin_needed;
-                self.file(Category::Dumps, id, i, format!("Protokoll, seit {age} Tagen unverändert"), admin);
+                self.file(Category::Dumps, id, i, tf!("Protokoll, seit {age} Tagen unverändert", "Log file, not changed for {age} days"), admin);
             } else if in_downloads
                 && age > 90
                 && matches!(e.as_str(), "exe" | "msi" | "msix" | "appx" | "iso" | "img" | "zip" | "7z" | "rar" | "cab")
             {
-                self.file(Category::OldDownloads, id, i, format!("Seit {age} Tagen unverändert"), false);
+                self.file(Category::OldDownloads, id, i, tf!("Seit {age} Tagen unverändert", "Not changed for {age} days"), false);
             } else if !system && f.size >= 500 * MIB && age > 365 {
-                self.file(Category::LargeOld, id, i, format!("Seit {age} Tagen unverändert"), false);
+                self.file(Category::LargeOld, id, i, tf!("Seit {age} Tagen unverändert", "Not changed for {age} days"), false);
             }
         }
 
@@ -376,22 +376,22 @@ impl Walk<'_> {
         let has_file = |n: usize, pred: &dyn Fn(&str) -> bool| self.tree.nodes[n].files.iter().any(|f| pred(&f.name.to_lowercase()));
         match name {
             "node_modules" => has_file(node.parent?, &|f| f == "package.json")
-                .then_some("JavaScript-Abhängigkeiten – mit „npm install“ wiederherstellbar"),
-            "__pycache__" | ".pytest_cache" | ".mypy_cache" | ".ruff_cache" => Some("Python-Cache – wird automatisch neu erzeugt"),
+                .then_some(t!("JavaScript-Abhängigkeiten – mit „npm install“ wiederherstellbar", "JavaScript dependencies, can be restored with “npm install”")),
+            "__pycache__" | ".pytest_cache" | ".mypy_cache" | ".ruff_cache" => Some(t!("Python-Cache – wird automatisch neu erzeugt", "Python cache, recreated automatically")),
             // Cargo legt im target-Ordner immer CACHEDIR.TAG an.
-            "target" if has_file(id, &|f| f == "cachedir.tag") => Some("Rust-Build-Ordner – mit „cargo build“ wiederherstellbar"),
+            "target" if has_file(id, &|f| f == "cachedir.tag") => Some(t!("Rust-Build-Ordner – mit „cargo build“ wiederherstellbar", "Rust build folder, can be restored with “cargo build”")),
             "library" => {
                 // Unity-Projekt: Library liegt neben Assets und ProjectSettings.
                 let parent = node.parent?;
                 let names: Vec<String> =
                     self.tree.nodes[parent].children.iter().map(|c| self.tree.nodes[*c].name.to_lowercase()).collect();
                 (names.iter().any(|n| n == "assets") && names.iter().any(|n| n == "projectsettings"))
-                    .then_some("Unity-Cache – wird beim Öffnen des Projekts neu erzeugt")
+                    .then_some(t!("Unity-Cache – wird beim Öffnen des Projekts neu erzeugt", "Unity cache, recreated when the project is opened"))
             }
             "bin" | "obj" => {
                 let parent = node.parent?;
                 has_file(parent, &|f| f.ends_with(".csproj") || f.ends_with(".vbproj") || f.ends_with(".fsproj"))
-                    .then_some(".NET-Build-Ausgabe – mit „dotnet build“ wiederherstellbar")
+                    .then_some(t!(".NET-Build-Ausgabe – mit „dotnet build“ wiederherstellbar", ".NET build output, can be restored with “dotnet build”"))
             }
             _ => None,
         }

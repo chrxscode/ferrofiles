@@ -65,13 +65,13 @@ pub fn extension_lower(name: &str) -> String {
 
 pub fn type_label(name: &str, is_dir: bool) -> String {
     if is_dir {
-        return "Dateiordner".into();
+        return t!("Dateiordner", "File folder").into();
     }
     let ext = extension_lower(name);
     if ext.is_empty() {
-        "Datei".into()
+        t!("Datei", "File").into()
     } else {
-        format!("{}-Datei", ext.to_uppercase())
+        tf!("{}-Datei", "{} file", ext.to_uppercase())
     }
 }
 
@@ -127,7 +127,7 @@ pub fn list_shares(server: &str) -> Result<Vec<Entry>, String> {
             out.push(Entry {
                 path: PathBuf::from(format!(r"\\{server}\{share}")),
                 hidden: false, // Admin-Freigaben (C$) immer zeigen: auf Servern oft gebraucht
-                type_str: if remark.is_empty() { "Netzwerkfreigabe".into() } else { format!("Freigabe – {remark}") },
+                type_str: if remark.is_empty() { t!("Netzwerkfreigabe", "Network share").into() } else { tf!("Freigabe – {remark}", "Share – {remark}") },
                 name: share,
                 is_dir: true,
                 size: 0,
@@ -178,12 +178,12 @@ pub fn drives() -> Vec<DriveInfo> {
         let root = format!("{letter}:\\");
         let h = HSTRING::from(root.as_str());
         let kind = match unsafe { GetDriveTypeW(&h) } {
-            2 => "Wechseldatenträger",
-            3 => "Lokaler Datenträger",
-            4 => "Netzlaufwerk",
+            2 => t!("Wechseldatenträger", "Removable disk"),
+            3 => t!("Lokaler Datenträger", "Local disk"),
+            4 => t!("Netzlaufwerk", "Network drive"),
             5 => "CD/DVD",
-            6 => "RAM-Disk",
-            _ => "Laufwerk",
+            6 => t!("RAM-Disk", "RAM disk"),
+            _ => t!("Laufwerk", "Drive"),
         };
         let mut name_buf = [0u16; 261];
         let label = if unsafe {
@@ -235,13 +235,13 @@ pub fn format_size(bytes: u64) -> String {
     } else {
         format!("{v:.2} {}", UNITS[u])
     }
-    .replace('.', ",")
+    .replace('.', t!(",", "."))
 }
 
 pub fn format_time(t: SystemTime) -> String {
     let Ok(ts) = jiff::Timestamp::try_from(t) else { return String::new() };
     ts.to_zoned_datetime(jiff::tz::TimeZone::system())
-        .strftime("%d.%m.%Y %H:%M")
+        .strftime(t!("%d.%m.%Y %H:%M", "%Y-%m-%d %H:%M"))
         .to_string()
 }
 

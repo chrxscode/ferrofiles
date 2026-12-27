@@ -221,7 +221,7 @@ pub fn spawn_extract(
 
 /// Entpackt eine einzelne Datei in einen Temp-Ordner und gibt den Pfad zurück.
 pub fn extract_to_temp(archive: &Path, index: &ZipIndex, inner: &str) -> Result<PathBuf, String> {
-    let it = index.items.iter().find(|i| i.name == inner).ok_or("Eintrag nicht gefunden")?;
+    let it = index.items.iter().find(|i| i.name == inner).ok_or(t!("Eintrag nicht gefunden", "Entry not found"))?;
     let f = File::open(archive).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipArchive::new(BufReader::new(f)).map_err(|e| e.to_string())?;
     let mut zf = zip.by_index(it.index).map_err(|e| e.to_string())?;

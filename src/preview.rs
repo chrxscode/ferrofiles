@@ -122,7 +122,7 @@ impl Previewer {
             let (path, page, ctx) = (key.path.clone(), key.page, ctx.clone());
             ACTIVE.fetch_add(1, Ordering::SeqCst);
             std::thread::spawn(move || {
-                let c = std::panic::catch_unwind(|| load(&path, page, is_dir)).unwrap_or_else(|_| Content::None("Vorschau fehlgeschlagen".into()));
+                let c = std::panic::catch_unwind(|| load(&path, page, is_dir)).unwrap_or_else(|_| Content::None(t!("Vorschau fehlgeschlagen", "Preview failed").into()));
                 ACTIVE.fetch_sub(1, Ordering::SeqCst);
                 *slot.lock().unwrap() = Some(c);
                 ctx.request_repaint();
@@ -139,8 +139,8 @@ impl Previewer {
             }
             Content::Text { text, truncated } => View::Text { text, truncated },
             Content::Folder { dirs, files, more } => {
-                let plus = if more { "mehr als " } else { "" };
-                View::Note(format!("{plus}{dirs} Ordner, {files} Dateien"))
+                let plus = if more { t!("mehr als ", "more than ") } else { "" };
+                View::Note(tf!("{plus}{dirs} Ordner, {files} Dateien", "{plus}{dirs} folders, {files} files"))
             }
             Content::None(why) => View::Note(why),
         });
@@ -156,12 +156,12 @@ impl Previewer {
         let (e, in_zip) = match item {
             Item::Nothing => {
                 self.clear();
-                note(ui, "Datei auswählen, um eine Vorschau zu sehen");
+                note(ui, t!("Datei auswählen, um eine Vorschau zu sehen", "Select a file to see a preview"));
                 return;
             }
             Item::Many(n, size) => {
                 self.clear();
-                note(ui, &format!("{n} Elemente ausgewählt ({})", fsutil::format_size(size)));
+                note(ui, &tf!("{n} Elemente ausgewählt ({})", "{n} items selected ({})", fsutil::format_size(size)));
                 return;
             }
             Item::One(e, in_zip) => (e, in_zip),
@@ -179,7 +179,7 @@ impl Previewer {
         if in_zip || e.free.is_some() {
             self.clear();
             ui.separator();
-            note(ui, if in_zip { "Keine Vorschau in ZIP-Archiven" } else { "Laufwerk" });
+            note(ui, if in_zip { t!("Keine Vorschau in ZIP-Archiven", "No preview inside ZIP archives") } else { t!("Laufwerk", "Drive") });
             return;
         }
 
@@ -190,11 +190,11 @@ impl Previewer {
         if self.pages > 1 {
             let mut to = page;
             ui.horizontal(|ui| {
-                if ui.add_enabled(page > 0, egui::Button::new("◀")).on_hover_text("Vorige Seite").clicked() {
+                if ui.add_enabled(page > 0, egui::Button::new("◀")).on_hover_text(t!("Vorige Seite", "Previous page")).clicked() {
                     to = page - 1;
                 }
-                ui.label(format!("Seite {} von {}", page + 1, self.pages));
-                if ui.add_enabled(page + 1 < self.pages, egui::Button::new("▶")).on_hover_text("Nächste Seite").clicked() {
+                ui.label(tf!("Seite {} von {}", "Page {} of {}", page + 1, self.pages));
+                if ui.add_enabled(page + 1 < self.pages, egui::Button::new("▶")).on_hover_text(t!("Nächste Seite", "Next page")).clicked() {
                     to = page + 1;
                 }
             });
@@ -226,7 +226,7 @@ impl Previewer {
                     ui.add(egui::Label::new(RichText::new(text).monospace().size(12.0)).wrap().selectable(true));
                     if *truncated {
                         ui.separator();
-                        ui.label(RichText::new(format!("Nur die ersten {} gezeigt", fsutil::format_size(MAX_TEXT as u64))).small().weak());
+                        ui.label(RichText::new(tf!("Nur die ersten {} gezeigt", "Only the first {} are shown", fsutil::format_size(MAX_TEXT as u64))).small().weak());
                     }
                 });
             }
@@ -260,21 +260,21 @@ fn load(path: &Path, page: u32, is_dir: bool) -> Content {
     }
     let meta = match std::fs::metadata(path) {
         Ok(m) => m,
-        Err(e) => return Content::None(format!("Nicht lesbar: {e}")),
+        Err(e) => return Content::None(tf!("Nicht lesbar: {e}", "Can’t be read: {e}")),
     };
     // OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS: Lesen würde herunterladen.
     if meta.file_attributes() & (0x1000 | 0x4_0000 | 0x40_0000) != 0 {
         return match thumbnail(path, SIIGBF_INCACHEONLY) {
             Some(img) => Content::Image(img),
-            None => Content::None("Datei liegt nur in der Cloud und wird für die Vorschau nicht heruntergeladen".into()),
+            None => Content::None(t!("Datei liegt nur in der Cloud und wird für die Vorschau nicht heruntergeladen", "This file is only in the cloud and is not downloaded for the preview").into()),
         };
     }
     if meta.len() == 0 {
-        return Content::None("Leere Datei".into());
+        return Content::None(t!("Leere Datei", "Empty file").into());
     }
     let mut head = Vec::new();
     if let Err(e) = std::fs::File::open(path).and_then(|f| f.take(MAX_TEXT as u64).read_to_end(&mut head)) {
-        return Content::None(format!("Nicht lesbar: {e}"));
+        return Content::None(tf!("Nicht lesbar: {e}", "Can’t be read: {e}"));
     }
     if head.starts_with(b"%PDF") {
         return match pdf_page(path, page) {
@@ -282,7 +282,7 @@ fn load(path: &Path, page: u32, is_dir: bool) -> Content {
             // Zum Beispiel mit Kennwort geschützt oder beschädigt.
             Err(e) => match thumbnail(path, SIIGBF(0)) {
                 Some(img) => Content::Image(img),
-                None => Content::None(format!("PDF kann nicht angezeigt werden: {e}")),
+                None => Content::None(tf!("PDF kann nicht angezeigt werden: {e}", "The PDF can’t be shown: {e}")),
             },
         };
     }
@@ -292,14 +292,14 @@ fn load(path: &Path, page: u32, is_dir: bool) -> Content {
     }
     match thumbnail(path, SIIGBF(0)) {
         Some(img) => Content::Image(img),
-        None => Content::None("Keine Vorschau für diesen Dateityp".into()),
+        None => Content::None(t!("Keine Vorschau für diesen Dateityp", "No preview for this file type").into()),
     }
 }
 
 fn count_folder(path: &Path) -> Content {
     let rd = match std::fs::read_dir(path) {
         Ok(r) => r,
-        Err(e) => return Content::None(format!("Nicht lesbar: {e}")),
+        Err(e) => return Content::None(tf!("Nicht lesbar: {e}", "Can’t be read: {e}")),
     };
     let (mut dirs, mut files) = (0, 0);
     for e in rd.flatten() {

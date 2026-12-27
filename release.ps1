@@ -7,6 +7,7 @@
 #
 # Das Skript baut Release + Portable-ZIP, pusht den Branch, setzt das Tag
 # v<version> und lädt FerroFiles.exe (für den Updater) und das ZIP hoch.
+# Notizen zweisprachig: oben Englisch, dann eine Zeile <!-- deutsch -->, darunter Deutsch.
 # Ohne -Notes erzeugt GitHub die Notizen aus den Commits.
 
 param([string]$Notes = "")

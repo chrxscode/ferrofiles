@@ -138,7 +138,7 @@ fn run(job: &Job, ops: Vec<Op>, no_bin: &dyn Fn(&Path) -> bool) {
             continue;
         }
         if let Err(e) = std::fs::create_dir_all(&p) {
-            job.error(format!("Ordner {}: {e}", p.display()));
+            job.error(tf!("Ordner {}: {e}", "Folder {}: {e}", p.display()));
         }
         tick(1);
     }
@@ -158,7 +158,7 @@ fn run(job: &Job, ops: Vec<Op>, no_bin: &dyn Fn(&Path) -> bool) {
                 rest.push(Op::Moved { from, to, size });
                 continue;
             }
-            job.error(format!("{} bleibt, wo es ist: {e}", to.display()));
+            job.error(tf!("{} bleibt, wo es ist: {e}", "{} stays where it is: {e}", to.display()));
         }
         tick(1);
     }
@@ -172,7 +172,7 @@ fn run(job: &Job, ops: Vec<Op>, no_bin: &dyn Fn(&Path) -> bool) {
         }
         job.set_current(&to.to_string_lossy());
         if from.exists() {
-            job.error(format!("{} existiert schon.", from.display()));
+            job.error(tf!("{} existiert schon.", "{} already exists.", from.display()));
         } else if let Err(e) = from.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::copy(&to, &from)) {
             job.error(format!("{}: {e}", to.display()));
         }
@@ -217,7 +217,7 @@ fn run(job: &Job, ops: Vec<Op>, no_bin: &dyn Fn(&Path) -> bool) {
         } else if no_bin(&path) {
             let original_ok = std::fs::metadata(&origin).is_ok_and(|m| from_archive || stamp.same(&Stamp::of(&m)));
             if !original_ok {
-                job.error(format!("{} bleibt erhalten, weil das Original fehlt oder geändert wurde.", path.display()));
+                job.error(tf!("{} bleibt erhalten, weil das Original fehlt oder geändert wurde.", "{} is kept because the original is missing or was changed.", path.display()));
             } else if let Err(e) = std::fs::remove_file(&path) {
                 job.error(format!("{}: {e}", path.display()));
             }
@@ -227,14 +227,14 @@ fn run(job: &Job, ops: Vec<Op>, no_bin: &dyn Fn(&Path) -> bool) {
         }
     }
     if !to_bin.is_empty() {
-        job.set_current(&format!("{} Elemente", to_bin.len()));
+        job.set_current(&tf!("{} Elemente", "{} items", to_bin.len()));
         if let Err(e) = trash::delete_all(&to_bin) {
-            job.error(format!("Papierkorb: {e}"));
+            job.error(tf!("Papierkorb: {e}", "Recycle Bin: {e}"));
         }
         tick(to_bin.len());
     }
     if changed > 0 {
-        job.error(format!("{changed} Kopie(n) bleiben erhalten, weil sie seitdem geändert wurden."));
+        job.error(tf!("{changed} Kopie(n) bleiben erhalten, weil sie seitdem geändert wurden.", "{changed} copies are kept because they were changed since then."));
     }
 
     // 5) Neu angelegte Ordner entfernen, soweit leer (tiefste zuerst).
@@ -246,7 +246,7 @@ fn run(job: &Job, ops: Vec<Op>, no_bin: &dyn Fn(&Path) -> bool) {
         }
         // remove_dir löscht nur leere Ordner.
         if std::fs::remove_dir(&p).is_err() && p.exists() {
-            job.error(format!("Ordner {} bleibt, er ist nicht leer.", p.display()));
+            job.error(tf!("Ordner {} bleibt, er ist nicht leer.", "Folder {} stays because it is not empty.", p.display()));
         }
         tick(1);
     }
@@ -255,7 +255,7 @@ fn run(job: &Job, ops: Vec<Op>, no_bin: &dyn Fn(&Path) -> bool) {
     restore(job, trashed, &mut rest, &tick);
 
     if overwritten > 0 {
-        job.error(format!("{overwritten} ersetzte Datei(en) lassen sich nicht wiederherstellen."));
+        job.error(tf!("{overwritten} ersetzte Datei(en) lassen sich nicht wiederherstellen.", "{overwritten} replaced file(s) can’t be restored."));
     }
     *job.undo.lock().unwrap() = rest;
 }
@@ -302,11 +302,11 @@ fn restore(job: &Job, mut items: Vec<Trashed>, rest: &mut Vec<Op>, tick: &dyn Fn
         rest.extend(items.into_iter().map(to_op));
         return;
     }
-    job.set_current("Papierkorb wird gelesen …");
+    job.set_current(t!("Papierkorb wird gelesen …", "Reading the Recycle Bin …"));
     let bin = match list() {
         Ok(b) => b,
         Err(e) => {
-            job.error(format!("Papierkorb: {e}"));
+            job.error(tf!("Papierkorb: {e}", "Recycle Bin: {e}"));
             return;
         }
     };
@@ -332,9 +332,9 @@ fn restore(job: &Job, mut items: Vec<Trashed>, rest: &mut Vec<Op>, tick: &dyn Fn
                 .filter(|it| (start - 2..=end + 2).contains(&it.time_deleted))
                 .max_by_key(|it| it.time_deleted);
             match found {
-                None => job.error(format!("{} ist nicht mehr im Papierkorb.", path.display())),
+                None => job.error(tf!("{} ist nicht mehr im Papierkorb.", "{} is no longer in the Recycle Bin.", path.display())),
                 Some(_) if path.symlink_metadata().is_ok() => {
-                    job.error(format!("{} existiert schon, die gelöschte Fassung bleibt im Papierkorb.", path.display()))
+                    job.error(tf!("{} existiert schon, die gelöschte Fassung bleibt im Papierkorb.", "{} already exists, so the deleted version stays in the Recycle Bin.", path.display()))
                 }
                 Some(it) => {
                     let _ = std::fs::create_dir_all(&it.original_parent);
@@ -342,7 +342,7 @@ fn restore(job: &Job, mut items: Vec<Trashed>, rest: &mut Vec<Op>, tick: &dyn Fn
                 }
             }
         }
-        job.set_current(&format!("{} Elemente", batch.len()));
+        job.set_current(&tf!("{} Elemente", "{} items", batch.len()));
         if !batch.is_empty() && restore_all(batch.clone()).is_err() {
             // Einzeln nachholen, damit ein Problemfall die anderen nicht aufhält.
             for it in batch {

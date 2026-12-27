@@ -18,10 +18,14 @@ if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Force $out | Out-Null
 
 Copy-Item "target\release\FerroFiles.exe" $out
-Copy-Item "README.md" $out
+Copy-Item "README.md", "README.de.md" $out
 New-Item -ItemType Directory -Force (Join-Path $out "assets") | Out-Null
-Copy-Item "assets\ferrofiles.png" (Join-Path $out "assets")
+Copy-Item "assets\ferrofiles.png", "assets\compare.png" (Join-Path $out "assets")
 @"
+This file turns on portable mode.
+Settings are saved in the "data" folder next to FerroFiles.exe.
+Delete this file to keep settings under %APPDATA% again.
+
 Diese Datei schaltet den Portable-Modus ein.
 Einstellungen werden im Unterordner "data" neben FerroFiles.exe gespeichert.
 Datei loeschen = Einstellungen wieder unter %APPDATA% ablegen.

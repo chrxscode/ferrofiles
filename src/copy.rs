@@ -40,13 +40,13 @@ pub enum JobKind {
 impl JobKind {
     pub fn verb(self) -> &'static str {
         match self {
-            JobKind::Copy => "Kopieren",
-            JobKind::Move => "Verschieben",
-            JobKind::Delete => "Löschen",
-            JobKind::Recycle => "In Papierkorb",
-            JobKind::Extract => "Entpacken",
-            JobKind::Undo => "Rückgängig",
-            JobKind::Rename => "Umbenennen",
+            JobKind::Copy => t!("Kopieren", "Copy"),
+            JobKind::Move => t!("Verschieben", "Move"),
+            JobKind::Delete => t!("Löschen", "Delete"),
+            JobKind::Recycle => t!("In Papierkorb", "Move to Recycle Bin"),
+            JobKind::Extract => t!("Entpacken", "Extract"),
+            JobKind::Undo => t!("Rückgängig", "Undo"),
+            JobKind::Rename => t!("Umbenennen", "Rename"),
         }
     }
 }
@@ -244,7 +244,7 @@ pub(crate) fn run_copy(job: &Arc<Job>, p: CopyParams) {
     // Schutz: Ordner nicht in sich selbst kopieren.
     for s in &p.sources {
         if p.dest_dir.starts_with(s) {
-            job.error(format!("„{}“ kann nicht in sich selbst kopiert werden.", s.display()));
+            job.error(tf!("„{}“ kann nicht in sich selbst kopiert werden.", "“{}” can’t be copied into itself.", s.display()));
             return;
         }
     }
@@ -321,7 +321,7 @@ pub(crate) fn run_copy(job: &Arc<Job>, p: CopyParams) {
     // 4) Zielordner anlegen.
     for (_, d) in &dirs {
         if let Err(e) = create_dirs_logged(job, d) {
-            job.error(format!("Ordner {}: {e}", d.display()));
+            job.error(tf!("Ordner {}: {e}", "Folder {}: {e}", d.display()));
         }
     }
 
@@ -527,7 +527,7 @@ fn copy_one(job: &Job, t: &FileTask, policy: ConflictPolicy, large: bool, mv: bo
             if mv {
                 match std::fs::remove_file(&t.src) {
                     Ok(()) => moved = true,
-                    Err(e) => job.error(format!("Quelle nicht entfernt {}: {e}", t.src.display())),
+                    Err(e) => job.error(tf!("Quelle nicht entfernt {}: {e}", "Source not removed {}: {e}", t.src.display())),
                 }
             }
             let from = t.src.clone();
@@ -587,8 +587,8 @@ pub fn move_no_replace(job: &Job, from: &Path, to: &Path, size: u64) -> Result<(
     };
     job.done_bytes.fetch_add(size.saturating_sub(ctx.last.max(0) as u64), Ordering::Relaxed);
     res.map_err(|e| match e.code().0 as u32 & 0xFFFF {
-        80 | 183 => format!("„{}“ gibt es dort schon.", to.file_name().unwrap_or_default().to_string_lossy()),
-        2 | 3 => "nicht mehr vorhanden.".to_string(),
+        80 | 183 => tf!("„{}“ gibt es dort schon.", "“{}” already exists there.", to.file_name().unwrap_or_default().to_string_lossy()),
+        2 | 3 => t!("nicht mehr vorhanden.", "no longer exists.").to_string(),
         _ => e.message(),
     })
 }
@@ -628,11 +628,11 @@ pub(crate) fn run_delete(job: &Job, paths: &[PathBuf], permanent: bool) {
             job.done_files.fetch_add(1, Ordering::Relaxed);
         }
     } else {
-        job.set_current(&format!("{} Elemente", paths.len()));
+        job.set_current(&tf!("{} Elemente", "{} items", paths.len()));
         let real: Vec<PathBuf> = paths.iter().map(|p| crate::undo::real_path(p)).collect();
         let start = crate::undo::unix_now();
         if let Err(e) = trash::delete_all(paths) {
-            job.error(format!("Papierkorb: {e}"));
+            job.error(tf!("Papierkorb: {e}", "Recycle Bin: {e}"));
         }
         let end = crate::undo::unix_now();
         for (path, real) in paths.iter().zip(real) {

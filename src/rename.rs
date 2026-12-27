@@ -122,7 +122,7 @@ fn new_name(item: &Item, index: usize, r: &Rules) -> String {
                 .map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%Y-%m-%d").to_string())
                 .unwrap_or_default();
             // {name} zuletzt: Der alte Name darf selbst Klammern enthalten.
-            r.template.replace("{nr}", &nr).replace("{datum}", &date).replace("{name}", stem)
+            r.template.replace("{nr}", &nr).replace("{datum}", &date).replace("{date}", &date).replace("{name}", stem)
         }
     };
     let s = match r.case {
@@ -136,21 +136,21 @@ fn new_name(item: &Item, index: usize, r: &Rules) -> String {
 /// Warum Windows diesen Namen nicht annimmt oder stillschweigend ändern würde.
 fn invalid(name: &str) -> Option<&'static str> {
     if name.trim().is_empty() || name.chars().all(|c| c == '.') {
-        return Some("Leerer Name");
+        return Some(t!("Leerer Name", "Empty name"));
     }
     if name.chars().any(|c| (c as u32) < 32 || r#"<>:"/\|?*"#.contains(c)) {
-        return Some("Unzulässiges Zeichen");
+        return Some(t!("Unzulässiges Zeichen", "Character not allowed"));
     }
     if name.ends_with(['.', ' ']) || name.starts_with(' ') {
-        return Some("Leerzeichen oder Punkt am Rand");
+        return Some(t!("Leerzeichen oder Punkt am Rand", "Space or period at the start or end"));
     }
     if name.encode_utf16().count() > 255 {
-        return Some("Name zu lang");
+        return Some(t!("Name zu lang", "Name too long"));
     }
     let stem = name.split('.').next().unwrap_or_default().trim_end().to_uppercase();
     let numbered = ["COM", "LPT"].iter().any(|p| stem.strip_prefix(p).is_some_and(|n| n.len() == 1 && n != "0" && n.as_bytes()[0].is_ascii_digit()));
     if numbered || ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str()) {
-        return Some("Von Windows reservierter Name");
+        return Some(t!("Von Windows reservierter Name", "Name reserved by Windows"));
     }
     None
 }
@@ -171,8 +171,8 @@ pub fn plan(items: &[Item], existing: &HashSet<String>, rules: &Rules) -> Vec<Ro
         .map(|((it, n), k)| {
             // Unveränderte Namen gelten, wie sie sind.
             let bad = if *n == it.name { None } else { invalid(n) };
-            bad.or_else(|| (count[k.as_str()] > 1).then_some("Name kommt doppelt vor"))
-                .or_else(|| (!own.contains(k) && existing.contains(k)).then_some("Gibt es schon"))
+            bad.or_else(|| (count[k.as_str()] > 1).then_some(t!("Name kommt doppelt vor", "Duplicate name")))
+                .or_else(|| (!own.contains(k) && existing.contains(k)).then_some(t!("Gibt es schon", "Already exists")))
         })
         .collect();
     names.into_iter().zip(problems).map(|(new, problem)| Row { new, problem }).collect()
@@ -310,59 +310,59 @@ impl Dialog {
 
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<Choice> {
         let mut choice = None;
-        ui.heading(format!("{} Elemente umbenennen", self.items.len()));
+        ui.heading(tf!("{} Elemente umbenennen", "Rename {} items", self.items.len()));
         ui.add_space(4.0);
         let r = &mut self.rules;
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut r.mode, Mode::Replace, "Suchen und ersetzen");
-            ui.selectable_value(&mut r.mode, Mode::Template, "Neue Namen und Nummern");
+            ui.selectable_value(&mut r.mode, Mode::Replace, t!("Suchen und ersetzen", "Find and replace"));
+            ui.selectable_value(&mut r.mode, Mode::Template, t!("Neue Namen und Nummern", "New names and numbers"));
         });
         let focus = self.focused.replace(r.mode) != Some(r.mode);
         ui.add_space(4.0);
         match r.mode {
             Mode::Replace => {
                 egui::Grid::new("rename_replace").num_columns(2).show(ui, |ui| {
-                    ui.label("Suchen");
+                    ui.label(t!("Suchen", "Find"));
                     let te = ui.add(egui::TextEdit::singleline(&mut r.find).desired_width(380.0));
                     if focus {
                         te.request_focus();
                     }
                     ui.end_row();
-                    ui.label("Ersetzen durch");
-                    ui.add(egui::TextEdit::singleline(&mut r.replace).hint_text("leer = entfernen").desired_width(380.0));
+                    ui.label(t!("Ersetzen durch", "Replace with"));
+                    ui.add(egui::TextEdit::singleline(&mut r.replace).hint_text(t!("leer = entfernen", "empty = remove")).desired_width(380.0));
                     ui.end_row();
                 });
-                ui.checkbox(&mut r.match_case, "Groß-/Kleinschreibung beachten");
+                ui.checkbox(&mut r.match_case, t!("Groß-/Kleinschreibung beachten", "Match case"));
             }
             Mode::Template => {
                 ui.horizontal(|ui| {
-                    ui.label("Vorlage");
+                    ui.label(t!("Vorlage", "Template"));
                     let te = ui.add(egui::TextEdit::singleline(&mut r.template).desired_width(300.0));
                     if focus {
                         te.request_focus();
                     }
-                    for (tag, tip) in [("{name}", "Bisheriger Name"), ("{nr}", "Laufende Nummer"), ("{datum}", "Änderungsdatum, z. B. 2026-12-31")] {
+                    for (tag, tip) in [("{name}", t!("Bisheriger Name", "Current name")), ("{nr}", t!("Laufende Nummer", "Running number")), (t!("{datum}", "{date}"), t!("Änderungsdatum, z. B. 2026-12-31", "Date modified, e.g. 2026-12-31"))] {
                         if ui.small_button(tag).on_hover_text(tip).clicked() {
                             r.template.push_str(tag);
                         }
                     }
                 });
                 ui.horizontal(|ui| {
-                    ui.label("Nummern ab");
+                    ui.label(t!("Nummern ab", "Numbers from"));
                     ui.add(egui::DragValue::new(&mut r.start));
-                    ui.label("Stellen");
+                    ui.label(t!("Stellen", "Digits"));
                     ui.add(egui::DragValue::new(&mut r.digits).range(1..=9));
-                    ui.label(RichText::new("in der Reihenfolge der Liste").weak());
+                    ui.label(RichText::new(t!("in der Reihenfolge der Liste", "in list order")).weak());
                 });
             }
         }
         ui.horizontal(|ui| {
-            ui.label("Schreibweise");
-            ui.selectable_value(&mut r.case, Case::Keep, "unverändert");
-            ui.selectable_value(&mut r.case, Case::Lower, "klein");
-            ui.selectable_value(&mut r.case, Case::Upper, "GROSS");
+            ui.label(t!("Schreibweise", "Letter case"));
+            ui.selectable_value(&mut r.case, Case::Keep, t!("unverändert", "unchanged"));
+            ui.selectable_value(&mut r.case, Case::Lower, t!("klein", "lower case"));
+            ui.selectable_value(&mut r.case, Case::Upper, t!("GROSS", "UPPER CASE"));
             ui.separator();
-            ui.checkbox(&mut r.with_ext, "auch Dateiendung ändern");
+            ui.checkbox(&mut r.with_ext, t!("auch Dateiendung ändern", "change extension too"));
         });
 
         if self.planned.as_ref() != Some(&self.rules) {
@@ -389,7 +389,7 @@ impl Dialog {
                     cell(ui, RichText::new(&it.name).weak(), &it.name);
                     match row.problem {
                         Some(p) => cell(ui, RichText::new(format!("{} – {p}", row.new)).color(theme::RED), p),
-                        None if row.new == it.name => cell(ui, RichText::new("unverändert").weak().italics(), &it.name),
+                        None if row.new == it.name => cell(ui, RichText::new(t!("unverändert", "unchanged")).weak().italics(), &it.name),
                         None => cell(ui, RichText::new(&row.new).strong(), &row.new),
                     }
                 });
@@ -397,19 +397,19 @@ impl Dialog {
         });
         ui.separator();
         if problems > 0 {
-            ui.label(RichText::new(format!("{problems} Name(n) sind so nicht möglich (rot).")).color(theme::RED));
+            ui.label(RichText::new(tf!("{problems} Name(n) sind so nicht möglich (rot).", "{problems} name(s) are not possible like this (red).")).color(theme::RED));
         }
         ui.horizontal(|ui| {
             let ok = problems == 0 && changed > 0;
-            let run = ui.add_enabled(ok, egui::Button::new(format!("{changed} umbenennen"))).clicked();
+            let run = ui.add_enabled(ok, egui::Button::new(tf!("{changed} umbenennen", "Rename {changed}"))).clicked();
             if run || (ok && ui.input(|i| i.key_pressed(Key::Enter))) {
                 let pairs = self.items.iter().zip(&self.rows).filter(|(i, r)| r.new != i.name);
                 choice = Some(Choice::Run(pairs.map(|(i, r)| (i.path.clone(), i.path.with_file_name(&r.new))).collect()));
             }
-            if ui.button("Abbrechen").clicked() {
+            if ui.button(t!("Abbrechen", "Cancel")).clicked() {
                 choice = Some(Choice::Cancel);
             }
-            ui.label(RichText::new("Strg+Z macht es rückgängig").small().weak());
+            ui.label(RichText::new(t!("Strg+Z macht es rückgängig", "Ctrl+Z undoes this")).small().weak());
         });
         choice
     }

@@ -18,7 +18,7 @@ pub fn restart_as_admin() -> Result<(), String> {
     let file = HSTRING::from(exe.as_os_str());
     let r = unsafe { ShellExecuteW(None, w!("runas"), &file, &params, None, SW_SHOWNORMAL) };
     // Werte > 32 bedeuten Erfolg.
-    if r.0 as isize > 32 { Ok(()) } else { Err("Start als Administrator abgebrochen".into()) }
+    if r.0 as isize > 32 { Ok(()) } else { Err(t!("Start als Administrator abgebrochen", "Restart as administrator was cancelled").into()) }
 }
 
 /// Startet FerroFiles mit denselben Rechten neu; wartet ebenso auf diesen Prozess.
@@ -28,5 +28,5 @@ pub fn restart_same() -> Result<(), String> {
         .arg(format!("--wait-pid={}", std::process::id()))
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Neustart fehlgeschlagen: {e}"))
+        .map_err(|e| tf!("Neustart fehlgeschlagen: {e}", "Restart failed: {e}"))
 }

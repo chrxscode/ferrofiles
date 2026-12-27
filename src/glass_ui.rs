@@ -41,7 +41,7 @@ impl ExplorerApp {
                 if let Some(logo) = &self.logo {
                     ui.add(egui::Image::new(egui::load::SizedTexture::new(logo.id(), vec2(22.0, 22.0))));
                 }
-                if glass::icon_button(ui, Icon::PanelLeft, "Seitenleiste", true, false).clicked() {
+                if glass::icon_button(ui, Icon::PanelLeft, t!("Seitenleiste", "Sidebar"), true, false).clicked() {
                     self.settings.sidebar_visible = !self.settings.sidebar_visible;
                 }
                 if self.settings.dual_pane || self.usage[0].is_some() {
@@ -52,14 +52,14 @@ impl ExplorerApp {
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    if glass::icon_button(ui, Icon::Close, "Schließen", true, false).clicked() {
+                    if glass::icon_button(ui, Icon::Close, t!("Schließen", "Close"), true, false).clicked() {
                         ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                     }
-                    let (icon, name) = if maximized { (Icon::Restore, "Verkleinern") } else { (Icon::Square, "Maximieren") };
+                    let (icon, name) = if maximized { (Icon::Restore, t!("Verkleinern", "Restore")) } else { (Icon::Square, t!("Maximieren", "Maximize")) };
                     if glass::icon_button(ui, icon, name, true, false).clicked() {
                         ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!maximized));
                     }
-                    if glass::icon_button(ui, Icon::Minus, "Minimieren", true, false).clicked() {
+                    if glass::icon_button(ui, Icon::Minus, t!("Minimieren", "Minimize"), true, false).clicked() {
                         ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true));
                     }
                     if let crate::update::State::Available(r) | crate::update::State::Downloading(r) = self.updater.state() {
@@ -68,7 +68,7 @@ impl ExplorerApp {
                         }
                     }
                     if crate::elevate::is_admin() {
-                        ui.label(RichText::new("Admin").small().color(theme::YELLOW)).on_hover_text("FerroFiles läuft mit Administratorrechten");
+                        ui.label(RichText::new("Admin").small().color(theme::YELLOW)).on_hover_text(t!("FerroFiles läuft mit Administratorrechten", "FerroFiles is running as administrator"));
                     }
                 });
             });
@@ -107,7 +107,7 @@ impl ExplorerApp {
                         if x.hovered() || r.contains_pointer() || i == self.panes[pane].active {
                             glass::paint_icon(ui.painter(), c.shrink(3.5), Icon::Close, glass::white(200));
                         }
-                        if x.on_hover_text("Tab schließen (Strg+W)").clicked() || r.middle_clicked() {
+                        if x.on_hover_text(t!("Tab schließen (Strg+W)", "Close tab (Ctrl+W)")).clicked() || r.middle_clicked() {
                             close = Some(i);
                         }
                     }
@@ -118,7 +118,7 @@ impl ExplorerApp {
                 }
             });
         });
-        if glass::icon_button(ui, Icon::Plus, "Neuer Tab (Strg+T)", true, false).clicked() {
+        if glass::icon_button(ui, Icon::Plus, t!("Neuer Tab (Strg+T)", "New tab (Ctrl+T)"), true, false).clicked() {
             actions.push(Action::OpenNewTab(self.panes[pane].tab().loc.clone()));
         }
         if let Some(i) = activate {
@@ -158,10 +158,10 @@ impl ExplorerApp {
             ui.spacing_mut().item_spacing.x = 4.0;
             let tab = self.panes[pane].tab();
             for (icon, name, on, a) in [
-                (Icon::Left, "Zurück (Alt+Pfeil links)", !tab.back.is_empty(), Action::Back),
-                (Icon::Right, "Vor (Alt+Pfeil rechts)", !tab.fwd.is_empty(), Action::Forward),
-                (Icon::Up, "Übergeordneter Ordner (Alt+Pfeil hoch)", tab.loc.parent().is_some(), Action::Up),
-                (Icon::Refresh, "Aktualisieren (Strg+R)", true, Action::Refresh),
+                (Icon::Left, t!("Zurück (Alt+Pfeil links)", "Back (Alt+Left arrow)"), !tab.back.is_empty(), Action::Back),
+                (Icon::Right, t!("Vor (Alt+Pfeil rechts)", "Forward (Alt+Right arrow)"), !tab.fwd.is_empty(), Action::Forward),
+                (Icon::Up, t!("Übergeordneter Ordner (Alt+Pfeil hoch)", "Up one folder (Alt+Up arrow)"), tab.loc.parent().is_some(), Action::Up),
+                (Icon::Refresh, t!("Aktualisieren (Strg+R)", "Refresh (Ctrl+R)"), true, Action::Refresh),
             ] {
                 if glass::icon_button(ui, icon, name, on, false).clicked() {
                     actions.push(a);
@@ -175,7 +175,7 @@ impl ExplorerApp {
             if !instant {
                 self.filter_field(ui, pane, filter_w, actions);
             }
-            if glass::icon_button(ui, Icon::Search, "Sofortsuche (Strg+Umschalt+F)", true, instant).clicked() {
+            if glass::icon_button(ui, Icon::Search, t!("Sofortsuche (Strg+Umschalt+F)", "Instant search (Ctrl+Shift+F)"), true, instant).clicked() {
                 actions.push(Action::ToggleInstant);
             }
         });
@@ -189,7 +189,7 @@ impl ExplorerApp {
                 glass::paint_icon(ui.painter(), r.shrink(2.0), Icon::Search, theme::ACCENT);
                 let w = (ui.available_width() - 44.0).max(40.0);
                 self.filter_field(ui, pane, w, actions);
-                if glass::icon_button(ui, Icon::Close, "Sofortsuche beenden (Esc)", true, false).clicked() {
+                if glass::icon_button(ui, Icon::Close, t!("Sofortsuche beenden (Esc)", "Close instant search (Esc)"), true, false).clicked() {
                     actions.push(Action::ClearSearch);
                 }
             });
@@ -207,29 +207,29 @@ impl ExplorerApp {
                 let folder = files && tab.loc.fs_dir().is_some();
                 let any = files && !tab.selected_entries().is_empty() && !matches!(tab.loc, Location::Drives);
                 let paste = folder && self.clip.is_some();
-                if ui.add_enabled_ui(folder, |ui| glass::item(ui, Icon::PlusCircle, "Neuer Ordner", false, None, 0.0)).inner.on_hover_text("Neuer Ordner (F7)").clicked() {
+                if ui.add_enabled_ui(folder, |ui| glass::item(ui, Icon::PlusCircle, t!("Neuer Ordner", "New folder"), false, None, 0.0)).inner.on_hover_text(t!("Neuer Ordner (F7)", "New folder (F7)")).clicked() {
                     actions.push(Action::NewFolder);
                 }
                 ui.add_space(8.0);
                 for (icon, name, on, a) in [
-                    (Icon::Cut, "Ausschneiden (Strg+X)", any && folder, Action::Cut),
-                    (Icon::Copy, "Kopieren (Strg+C)", any, Action::Copy),
-                    (Icon::Paste, "Einfügen (Strg+V)", paste, Action::Paste),
-                    (Icon::Rename, "Umbenennen (F2)", any && folder, Action::StartRename),
-                    (Icon::Trash, "Löschen (Entf)", any && folder, Action::Delete(false)),
+                    (Icon::Cut, t!("Ausschneiden (Strg+X)", "Cut (Ctrl+X)"), any && folder, Action::Cut),
+                    (Icon::Copy, t!("Kopieren (Strg+C)", "Copy (Ctrl+C)"), any, Action::Copy),
+                    (Icon::Paste, t!("Einfügen (Strg+V)", "Paste (Ctrl+V)"), paste, Action::Paste),
+                    (Icon::Rename, t!("Umbenennen (F2)", "Rename (F2)"), any && folder, Action::StartRename),
+                    (Icon::Trash, t!("Löschen (Entf)", "Delete (Del)"), any && folder, Action::Delete(false)),
                 ] {
                     if glass::icon_button(ui, icon, name, on, false).clicked() {
                         actions.push(a);
                     }
                 }
-                let more = glass::icon_button(ui, Icon::Dots, "Mehr", true, false);
+                let more = glass::icon_button(ui, Icon::Dots, t!("Mehr", "More"), true, false);
                 egui::Popup::menu(&more).show(|ui| self.glass_menu(ui));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    if glass::icon_button(ui, Icon::PanelRight, "Vorschau (Alt+P)", true, self.settings.preview_visible).clicked() {
+                    if glass::icon_button(ui, Icon::PanelRight, t!("Vorschau (Alt+P)", "Preview (Alt+P)"), true, self.settings.preview_visible).clicked() {
                         self.settings.preview_visible = !self.settings.preview_visible;
                     }
-                    if glass::icon_button(ui, Icon::Columns, "Zweispaltig", true, self.settings.dual_pane).clicked() {
+                    if glass::icon_button(ui, Icon::Columns, t!("Zweispaltig", "Dual pane"), true, self.settings.dual_pane).clicked() {
                         self.toggle_dual();
                     }
                 });
@@ -254,19 +254,19 @@ impl ExplorerApp {
                 self.undo();
             }
         }
-        if entry(ui, Icon::Compare, "Spalten vergleichen", self.compare_on) {
+        if entry(ui, Icon::Compare, t!("Spalten vergleichen", "Compare panes"), self.compare_on) {
             self.toggle_compare();
         }
-        if entry(ui, Icon::Chart, "Speicher analysieren", self.usage[self.active].is_some()) {
+        if entry(ui, Icon::Chart, t!("Speicher analysieren", "Analyze storage"), self.usage[self.active].is_some()) {
             self.toggle_usage();
         }
-        if entry(ui, Icon::Eye, "Versteckte anzeigen", self.settings.show_hidden) {
+        if entry(ui, Icon::Eye, t!("Versteckte anzeigen", "Show hidden files"), self.settings.show_hidden) {
             self.toggle_hidden();
         }
-        if entry(ui, Icon::Gear, "Einstellungen", self.show_settings) {
+        if entry(ui, Icon::Gear, t!("Einstellungen", "Settings"), self.show_settings) {
             self.show_settings = !self.show_settings;
         }
-        if entry(ui, Icon::Info, "Über FerroFiles", false) {
+        if entry(ui, Icon::Info, t!("Über FerroFiles", "About FerroFiles"), false) {
             self.dialog = Some(Dialog::About);
         }
     }

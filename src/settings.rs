@@ -38,6 +38,23 @@ pub fn saved_glass(state_file: &std::path::Path) -> bool {
     std::fs::read_to_string(state_file).is_ok_and(|s| s.contains("design:Glass"))
 }
 
+/// Sprache der Oberfläche
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Language {
+    System,
+    German,
+    English,
+}
+
+impl Language {
+    pub fn apply(self) {
+        match self {
+            Language::System => crate::lang::from_windows(),
+            l => crate::lang::set(l == Language::English),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SortKey {
     Name,
@@ -51,6 +68,7 @@ pub enum SortKey {
 pub struct Settings {
     pub theme: ThemeMode,
     pub design: Design,
+    pub language: Language,
     /// Deckkraft des Glasdesigns in Prozent.
     pub glass_opacity: u8,
     pub show_hidden: bool,
@@ -78,6 +96,7 @@ impl Default for Settings {
         Self {
             theme: ThemeMode::System,
             design: Design::Classic,
+            language: Language::System,
             glass_opacity: 72,
             show_hidden: false,
             dual_pane: false,
