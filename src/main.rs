@@ -113,6 +113,12 @@ fn run(backends: wgpu::Backends, force_software: bool, start_path: Vec<std::path
         a
     }));
 
+    // Die Voreinstellung reserviert sehr große Speicherblöcke; kleine genügen
+    // für eine Oberfläche und sparen weit über 100 MB Arbeitsspeicher.
+    let base = setup.device_descriptor.clone();
+    setup.device_descriptor =
+        Arc::new(move |a| wgpu::DeviceDescriptor { memory_hints: wgpu::MemoryHints::MemoryUsage, ..base(a) });
+
     let wgpu_options = egui_wgpu::WgpuConfiguration {
         wgpu_setup: WgpuSetup::CreateNew(setup),
         ..Default::default()
