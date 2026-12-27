@@ -106,6 +106,7 @@ pub enum Icon {
     Up,
     Refresh,
     Search,
+    Bolt,
     Cut,
     Copy,
     Paste,
@@ -213,6 +214,7 @@ pub fn paint_icon(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
             circle(10.5, 10.5, 6.5);
             line(&[(15.3, 15.3), (20.5, 20.5)]);
         }
+        Icon::Bolt => line(&[(13.0, 2.5), (4.5, 13.5), (11.5, 13.5), (10.5, 21.5), (19.5, 10.0), (12.5, 10.0), (13.0, 2.5)]),
         Icon::Cut => {
             circle(6.5, 17.5, 2.8);
             circle(17.5, 17.5, 2.8);
@@ -294,6 +296,7 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, name: &str, enabled: bool, on: bool)
     let color = match (enabled, on) {
         (false, _) => white(70),
         (_, true) => ACCENT,
+        _ if icon == Icon::Bolt => ACCENT,
         _ if r.hovered() => Color32::WHITE,
         _ => white(200),
     };
@@ -315,7 +318,8 @@ pub fn item(ui: &mut Ui, icon: Icon, text: &str, selected: bool, width: Option<f
     job.wrap = egui::text::TextWrapping::truncate_at_width((w - 42.0 - right).max(8.0) + 1.0);
     let galley = ui.painter().layout_job(job);
     let c = Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(18.0));
-    paint_icon(ui.painter(), c, icon, if selected { ACCENT } else { white(165) });
+    // Der Blitz der Sofortsuche ist immer orange, damit er auffällt.
+    paint_icon(ui.painter(), c, icon, if selected || icon == Icon::Bolt { ACCENT } else { white(165) });
     ui.painter().galley(pos2(rect.left() + 34.0, rect.center().y - galley.size().y / 2.0), galley, color);
     describe(&r, true, selected, text);
     r

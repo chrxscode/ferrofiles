@@ -2648,7 +2648,7 @@ impl ExplorerApp {
         let hint = if glass { hint.trim_start_matches(['⚡', '🔍', ' ']) } else { hint };
         let mut edit = egui::TextEdit::singleline(&mut tab.filter);
         if glass {
-            edit = edit.frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 6))).font(egui::FontId::proportional(if big { 18.0 } else { 13.5 }));
+            edit = edit.frame(egui::Frame::new().inner_margin(egui::Margin { left: if big { 8 } else { 30 }, right: 8, top: 6, bottom: 6 })).font(egui::FontId::proportional(if big { 18.0 } else { 13.5 }));
         }
         let r = ui.add(
             edit
@@ -2657,6 +2657,10 @@ impl ExplorerApp {
                 .desired_width(filter_w),
         );
         let instant = tab.instant.is_some();
+        if glass && !big {
+            let c = egui::Rect::from_center_size(egui::pos2(r.rect.left() + 16.0, r.rect.center().y), egui::Vec2::splat(16.0));
+            crate::glass::paint_icon(ui.painter(), c, crate::glass::Icon::Search, crate::glass::white(150));
+        }
         if self.focus_filter == Some(pane) {
             self.focus_filter = None;
             r.request_focus();

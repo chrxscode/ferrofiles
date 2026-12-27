@@ -170,13 +170,10 @@ impl ExplorerApp {
             let instant = tab.instant.is_some();
             // Die Sofortsuche hat ihr eigenes großes Feld über der Liste.
             let filter_w = if instant { 0.0 } else { 210.0f32.min(ui.available_width() * 0.32).max(0.0) };
-            let addr_w = (ui.available_width() - filter_w - 52.0).max(10.0);
+            let addr_w = (ui.available_width() - filter_w - 12.0).max(10.0);
             self.address_bar(ui, pane, addr_w, actions, zones);
             if !instant {
                 self.filter_field(ui, pane, filter_w, actions);
-            }
-            if glass::icon_button(ui, Icon::Search, t!("Sofortsuche (Strg+Umschalt+F)", "Instant search (Ctrl+Shift+F)"), true, instant).clicked() {
-                actions.push(Action::ToggleInstant);
             }
         });
     }
@@ -186,7 +183,7 @@ impl ExplorerApp {
         egui::Frame::new().fill(Color32::from_black_alpha(90)).corner_radius(12).inner_margin(Margin::symmetric(12, 6)).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(egui::Vec2::splat(26.0), Sense::hover());
-                glass::paint_icon(ui.painter(), r.shrink(2.0), Icon::Search, theme::ACCENT);
+                glass::paint_icon(ui.painter(), r.shrink(2.0), Icon::Bolt, theme::ACCENT);
                 let w = (ui.available_width() - 44.0).max(40.0);
                 self.filter_field(ui, pane, w, actions);
                 if glass::icon_button(ui, Icon::Close, t!("Sofortsuche beenden (Esc)", "Close instant search (Esc)"), true, false).clicked() {
@@ -207,8 +204,27 @@ impl ExplorerApp {
                 let folder = files && tab.loc.fs_dir().is_some();
                 let any = files && !tab.selected_entries().is_empty() && !matches!(tab.loc, Location::Drives);
                 let paste = folder && self.clip.is_some();
-                if ui.add_enabled_ui(folder, |ui| glass::item(ui, Icon::PlusCircle, t!("Neuer Ordner", "New folder"), false, None, 0.0)).inner.on_hover_text(t!("Neuer Ordner (F7)", "New folder (F7)")).clicked() {
+                // Wird es eng, verliert zuerst „Neuer Ordner“ seinen Text, dann die Sofortsuche.
+                let width = ui.available_width();
+                let tip = t!("Neuer Ordner (F7)", "New folder (F7)");
+                let new = if width < 580.0 {
+                    glass::icon_button(ui, Icon::PlusCircle, tip, folder, false)
+                } else {
+                    ui.add_enabled_ui(folder, |ui| glass::item(ui, Icon::PlusCircle, t!("Neuer Ordner", "New folder"), false, None, 0.0)).inner.on_hover_text(tip)
+                };
+                if new.clicked() {
                     actions.push(Action::NewFolder);
+                }
+                // Mit Namen und weg vom Filterfeld, sonst hält man sie für dessen Lupe.
+                let instant = tab.instant.is_some();
+                let tip = t!("Sofortsuche: findet Dateien auf dem ganzen Laufwerk schon beim Tippen (Strg+Umschalt+F)", "Instant search: finds files on the whole drive as you type (Ctrl+Shift+F)");
+                let search = if width < 490.0 {
+                    glass::icon_button(ui, Icon::Bolt, tip, files, instant)
+                } else {
+                    ui.add_enabled_ui(files, |ui| glass::item(ui, Icon::Bolt, t!("Sofortsuche", "Instant search"), instant, None, 0.0)).inner.on_hover_text(tip)
+                };
+                if search.clicked() {
+                    actions.push(Action::ToggleInstant);
                 }
                 ui.add_space(8.0);
                 for (icon, name, on, a) in [
