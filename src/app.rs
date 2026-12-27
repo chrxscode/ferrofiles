@@ -121,6 +121,13 @@ impl Location {
     }
 }
 
+/// Ort eines von Windows übergebenen Ordners. Der Pfad gilt wörtlich, auch
+/// wenn ein Ordner wie `%TEMP%` heißt.
+fn external_location(p: &str) -> Option<Location> {
+    let dir = PathBuf::from(p);
+    if dir.is_absolute() && dir.is_dir() { Some(Location::Dir(dir)) } else { Location::parse(p) }
+}
+
 fn expand_env(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
@@ -359,6 +366,7 @@ enum AppMsg {
     Listed { tab_id: u64, generation: u64, result: Result<Vec<Entry>, String> },
     FsChanged(PathBuf),
     Toast(String),
+    OpenTab(String),
 }
 
 #[derive(Clone)]
@@ -477,6 +485,10 @@ pub struct ExplorerApp {
     drives: (Instant, Vec<fsutil::DriveInfo>),
     typeahead: (String, Instant),
     show_settings: bool,
+    /// Ist FerroFiles der Standard-Dateimanager? Beim Öffnen der Einstellungen gelesen.
+    is_default: Option<bool>,
+    /// Von Windows übergebene Ordner, die noch als Tab zu öffnen sind.
+    incoming: Vec<String>,
     compare_on: bool,
     compare: Option<crate::compare::CompareResult>,
     next_copy_policy: Option<ConflictPolicy>,
@@ -505,7 +517,7 @@ pub struct ExplorerApp {
 // ---------------------------------------------------------------------------
 
 impl ExplorerApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, start: Vec<PathBuf>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, start: Vec<PathBuf>, tab: Option<String>) -> Self {
         let mut settings: Settings = cc
             .storage
             .and_then(|s| eframe::get_value(s, "settings"))
@@ -564,6 +576,8 @@ impl ExplorerApp {
             drives: (Instant::now() - Duration::from_secs(60), Vec::new()),
             typeahead: (String::new(), Instant::now()),
             show_settings: false,
+            is_default: None,
+            incoming: Vec::new(),
             compare_on: false,
             compare: None,
             next_copy_policy: None,
@@ -595,7 +609,15 @@ impl ExplorerApp {
         if app.settings.check_updates {
             app.updater.check(&cc.egui_ctx, false);
         }
-        if app.settings.ask_admin && !crate::elevate::is_admin() {
+        if let Some(w) = app.window {
+            let (tx, ctx) = (app.tx.clone(), app.ctx.clone());
+            crate::handoff::listen(w.hwnd(), Box::new(move |p| {
+                let _ = tx.send(AppMsg::OpenTab(p));
+                ctx.request_repaint();
+            }));
+        }
+        // Wer nur einen Ordner öffnen will, wird nicht erst gefragt.
+        if app.settings.ask_admin && tab.is_none() && !crate::elevate::is_admin() {
             app.dialog = Some(Dialog::AskAdmin { dont_ask: false });
         }
         if crate::update::JUST_UPDATED.load(Ordering::SeqCst) {
@@ -605,7 +627,7 @@ impl ExplorerApp {
         let left: Vec<PathBuf> = app.settings.left_tabs.iter().filter(|p| p.is_dir()).cloned().collect();
         let right: Vec<PathBuf> = app.settings.right_tabs.iter().filter(|p| p.is_dir()).cloned().collect();
         let mut starts = start.iter().filter_map(|p| Location::parse(&p.to_string_lossy()));
-        let start_left = starts.next();
+        let start_left = starts.next().or_else(|| if left.is_empty() { tab.as_deref().and_then(external_location) } else { None });
         let start_right = starts.next();
         if let Some(sp) = start_left {
             app.add_tab(0, sp);
@@ -634,7 +656,32 @@ impl ExplorerApp {
         }
         app.panes[0].active = 0;
         app.panes[1].active = 0;
+        app.incoming.extend(tab);
         app
+    }
+
+    /// Öffnet von Windows übergebene Ordner als Tab. Offene Dialoge gehören zum
+    /// bisherigen Ordner, deshalb wartet das so lange.
+    fn open_incoming(&mut self) {
+        if self.incoming.is_empty() || self.dialog.is_some() || self.drag.is_some() {
+            return;
+        }
+        for p in std::mem::take(&mut self.incoming) {
+            let Some(loc) = external_location(&p) else {
+                self.toast(tf!("Ordner nicht gefunden: {p}", "Folder not found: {p}"));
+                continue;
+            };
+            // Eine laufende Speicheranalyse nicht verdecken, wenn daneben Platz ist.
+            if self.usage[self.active].is_some() && self.settings.dual_pane {
+                self.active = 1 - self.active;
+            }
+            let pane = self.active;
+            self.usage[pane] = None;
+            match self.panes[pane].tabs.iter().position(|t| t.loc == loc) {
+                Some(i) => self.panes[pane].active = i,
+                None => self.add_tab(pane, loc),
+            }
+        }
     }
 
     fn add_tab(&mut self, pane: usize, loc: Location) {
@@ -875,6 +922,7 @@ impl ExplorerApp {
                     }
                 }
                 AppMsg::Toast(m) => self.toast(m),
+                AppMsg::OpenTab(p) => self.incoming.push(p),
                 AppMsg::CompareDeep { signature, key, diff } => {
                     if let Some(c) = &mut self.compare {
                         if c.signature == signature {
@@ -1753,6 +1801,7 @@ impl eframe::App for ExplorerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.process_messages();
+        self.open_incoming();
         self.sync_watcher();
         self.handle_keys(&ctx);
         self.handle_dropped_files(&ctx);
@@ -3824,6 +3873,12 @@ impl ExplorerApp {
 
     fn settings_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_settings;
+        if !open {
+            self.is_default = None;
+            return;
+        }
+        let mut default = *self.is_default.get_or_insert_with(crate::standard::is_on);
+        let was_default = default;
         let language = self.settings.language;
         let mut restart = false;
         egui::Window::new(t!("Einstellungen", "Settings"))
@@ -3890,6 +3945,19 @@ impl ExplorerApp {
                     ui.label("Updates");
                     ui.checkbox(&mut self.settings.check_updates, t!("Beim Start suchen", "Check at start"));
                     ui.end_row();
+                    ui.label(t!("Standard", "Default"));
+                    ui.vertical(|ui| {
+                        ui.checkbox(&mut default, t!("Als Standard-Dateimanager verwenden", "Use as default file manager")).on_hover_text(t!(
+                            "Ordner und Laufwerke in Windows öffnen sich dann in FerroFiles. Gilt nur für dein Benutzerkonto. Windows+E öffnet in neuen Versionen von Windows 11 weiterhin den Explorer.",
+                            "Folders and drives in Windows then open in FerroFiles. Applies to your user account only. In recent versions of Windows 11, Windows+E still opens File Explorer."
+                        ));
+                        if default {
+                            ui.weak(t!("Bitte ausschalten, bevor du FerroFiles.exe löschst.", "Turn this off before you delete FerroFiles.exe."));
+                        } else if settings::is_portable() {
+                            ui.weak(t!("Auf einem USB-Stick besser aus lassen.", "Better left off on a USB stick."));
+                        }
+                    });
+                    ui.end_row();
                     ui.label(t!("Datenablage", "Settings location"));
                     ui.label(match settings::portable_data_dir() {
                         Some(d) => format!("Portable: {}", d.display()),
@@ -3899,6 +3967,12 @@ impl ExplorerApp {
                 });
             });
         self.show_settings = open;
+        if default != was_default {
+            if let Err(e) = crate::standard::set(default) {
+                self.toast(tf!("Umstellen fehlgeschlagen: {e}", "Could not change this: {e}"));
+            }
+            self.is_default = None;
+        }
         if self.settings.language != language {
             self.switch_language();
         }

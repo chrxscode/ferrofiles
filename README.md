@@ -12,12 +12,17 @@ A fast file manager for Windows, written in Rust (egui/wgpu).
 
 * Windows 10 / 11 (x64)
 * Windows Server 2016, 2019, 2022, 2025, even without a graphics card (RDP, VMs)
-* No installation and no Visual C++ Redistributable needed (statically linked)
+* Works without installation, no Visual C++ Redistributable needed (statically linked)
 
 ## Download
 
-Get `FerroFiles.exe` or the portable ZIP from the [latest release](https://github.com/chrxscode/ferrofiles/releases/latest).
-The EXE is not signed, so Windows may ask for confirmation the first time you run it.
+Get it from the [latest release](https://github.com/chrxscode/ferrofiles/releases/latest):
+
+* **`FerroFiles-Setup-<version>.exe`** installs FerroFiles for your user account, with a Start menu entry and an uninstaller. No administrator rights needed
+* **`FerroFiles.exe`** runs without installation
+* **`FerroFiles-portable-<version>.zip`** also keeps its settings next to the EXE
+
+The files are not signed, so Windows may ask for confirmation the first time you run it.
 
 **Portable version:** Unpack `FerroFiles-portable-<version>.zip` and run `FerroFiles.exe`.
 If `portable.txt` is next to the EXE, all settings are kept in the `data` folder beside it, for example on a USB stick.
@@ -76,6 +81,9 @@ Without that file, FerroFiles uses `%APPDATA%\FerroFiles`.
 |---|---|
 | `FerroFiles.exe D:\Data` | Opens a folder right away |
 | `FerroFiles.exe D:\Source \\server\target --compare` | Opens two folders side by side and compares them |
+| `--tab D:\Data` | Opens the folder as a tab in the running FerroFiles |
+| `--set-default` | Makes FerroFiles the default file manager |
+| `--remove-default` | Stops being the default file manager |
 | `--software` | Forces the CPU renderer (WARP), for example when graphics fail over RDP |
 | `WGPU_BACKEND=vulkan` | Chooses another graphics backend (default: DX12) |
 
@@ -86,6 +94,16 @@ You can also check yourself under **ℹ → Check for updates**. If there is one
 Only after you agree does it download the new `FerroFiles.exe`, check its size and SHA-256 checksum, replace itself and restart.
 Settings and tabs are kept. If FerroFiles is in a folder you can’t write to (such as Program Files), run it as administrator once for the update.
 To turn the check off: ℹ or ⚙ → “Check at start”.
+
+## Default file manager
+
+Turn on “Use as default file manager” in the settings to open folders and drives from the desktop and from other programs in FerroFiles.
+If it is already running, the folder opens as a new tab. This applies to your user account only and needs no administrator rights.
+
+* “Open” in the Windows context menu still uses File Explorer. Programs that start `explorer.exe` themselves do too
+* In recent versions of Windows 11, Windows+E still opens File Explorer
+* Turn the option off before you delete `FerroFiles.exe`, otherwise double-clicking folders stops working.
+  The uninstaller does this for you, and `FerroFiles.exe --remove-default` does the same. After moving the EXE, start it once
 
 ## Administrator rights
 
@@ -119,6 +137,7 @@ As administrator, dragging files from the normal Explorer does not work (Windows
 ```powershell
 cargo build --release              # target\release\FerroFiles.exe
 .\build-portable.ps1                # dist\FerroFiles-portable-<version>.zip
+.\build-installer.ps1               # dist\FerroFiles-Setup-<version>.exe (needs Inno Setup 6.7)
 cargo test --release                # tests, including the copy engine
 ```
 

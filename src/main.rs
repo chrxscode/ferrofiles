@@ -12,16 +12,19 @@ mod dragdrop;
 mod elevate;
 mod fsutil;
 mod glass;
+mod handoff;
 mod icons;
 mod notes;
 mod preview;
 mod rename;
+mod installed;
 mod instant;
 #[cfg(debug_assertions)]
 mod script;
 mod search;
 mod settings;
 mod shellmenu;
+mod standard;
 mod theme;
 mod undo;
 mod update;
@@ -41,6 +44,18 @@ fn main() {
     }));
 
     let args: Vec<String> = std::env::args().collect();
+    // Diese beiden ruft auch der Installer auf.
+    let set_default = args.iter().any(|a| a == "--set-default");
+    if set_default || args.iter().any(|a| a == "--remove-default") {
+        if let Err(e) = if set_default { standard::set(true) } else { standard::remove() } {
+            message_box(&e);
+        }
+        return;
+    }
+    let tab = handoff::from_args(&args);
+    if tab.as_deref().is_some_and(handoff::send) {
+        return;
+    }
     // `--software` erzwingt den CPU-Renderer (WARP), z. B. für RDP-Sitzungen
     // oder VMs ohne brauchbaren Grafiktreiber.
     // Nach einem Update: auf den alten Prozess warten, alte EXE entfernen.
@@ -49,10 +64,13 @@ fn main() {
     }
     let force_software = args.iter().any(|a| a == "--software")
         || std::env::var("FERROFILES_SOFTWARE_RENDER").is_ok();
+    standard::repair();
+    installed::on_startup();
+    // Der Ordner hinter `--tab` kommt zu den gemerkten Tabs dazu, statt sie zu ersetzen.
     let start_path: Vec<std::path::PathBuf> = args
         .iter()
         .skip(1)
-        .filter(|a| !a.starts_with("--"))
+        .filter(|a| !a.starts_with("--") && tab.is_none())
         .map(std::path::PathBuf::from)
         .collect();
 
@@ -72,7 +90,7 @@ fn main() {
     } else {
         (wgpu::Backends::from_env().unwrap_or(wgpu::Backends::DX12), force_software)
     };
-    let last_err = match run(backends, software, start_path) {
+    let last_err = match run(backends, software, start_path, tab) {
         Ok(()) => return,
         Err(e) => e.to_string(),
     };
@@ -97,7 +115,7 @@ fn main() {
     ));
 }
 
-fn run(backends: wgpu::Backends, force_software: bool, start_path: Vec<std::path::PathBuf>) -> eframe::Result {
+fn run(backends: wgpu::Backends, force_software: bool, start_path: Vec<std::path::PathBuf>, tab: Option<String>) -> eframe::Result {
     let state_file = settings::portable_data_dir()
         .map(|d| d.join("state.ron"))
         .or_else(|| eframe::storage_dir(APP_ID).map(|d| d.join("app.ron")));
@@ -163,7 +181,7 @@ fn run(backends: wgpu::Backends, force_software: bool, start_path: Vec<std::path
     eframe::run_native(
         APP_ID,
         options,
-        Box::new(move |cc| Ok(Box::new(app::ExplorerApp::new(cc, start_path)))),
+        Box::new(move |cc| Ok(Box::new(app::ExplorerApp::new(cc, start_path, tab)))),
     )
 }
 

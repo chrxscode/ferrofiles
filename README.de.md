@@ -10,7 +10,17 @@ Schneller Dateimanager für Windows, geschrieben in Rust (egui/wgpu).
 
 * Windows 10 / 11 (x64)
 * Windows Server 2016, 2019, 2022, 2025 – auch ohne Grafikkarte (RDP, VMs)
-* Keine Installation, kein Visual-C++-Redistributable nötig (statisch gelinkt)
+* Läuft ohne Installation, kein Visual-C++-Redistributable nötig (statisch gelinkt)
+
+## Download
+
+Alles gibt es bei der [neuesten Version](https://github.com/chrxscode/ferrofiles/releases/latest):
+
+* **`FerroFiles-Setup-<version>.exe`** installiert FerroFiles für das eigene Benutzerkonto, mit Eintrag im Startmenü und Deinstallation. Adminrechte sind nicht nötig
+* **`FerroFiles.exe`** läuft ohne Installation
+* **`FerroFiles-portable-<version>.zip`** speichert auch die Einstellungen neben der EXE
+
+Die Dateien sind nicht signiert, deshalb fragt Windows beim ersten Start eventuell nach.
 
 ## Portable-Version
 
@@ -26,6 +36,9 @@ ersten Start automatisch übernommen.
 |---|---|
 | `FerroFiles.exe D:\Daten` | Startet direkt in einem Ordner |
 | `FerroFiles.exe D:\Quelle \\server\ziel --compare` | Zwei Ordner nebeneinander öffnen und sofort vergleichen |
+| `--tab D:\Daten` | Öffnet den Ordner als Tab im laufenden FerroFiles |
+| `--set-default` | FerroFiles als Standard-Dateimanager eintragen |
+| `--remove-default` | Nicht mehr Standard-Dateimanager sein |
 | `--software` | Erzwingt den CPU-Renderer (WARP), z. B. bei Grafikfehlern per RDP |
 | `WGPU_BACKEND=vulkan` | Anderes Grafik-Backend wählen (Standard: DX12) |
 
@@ -87,6 +100,16 @@ geladen, auf Größe und SHA-256-Prüfsumme geprüft, gegen die laufende EXE get
 Einstellungen und Tabs bleiben erhalten. Liegt FerroFiles in einem Ordner ohne Schreibrechte (z. B. Programme),
 das Update einmal mit „Als Administrator ausführen“ starten. Abschalten: ℹ oder ⚙ → „Beim Start suchen“.
 
+## Standard-Dateimanager
+
+Mit „Als Standard-Dateimanager verwenden“ in den Einstellungen öffnen sich Ordner und Laufwerke vom Desktop und aus anderen Programmen in FerroFiles.
+Läuft es schon, öffnet sich der Ordner als neuer Tab. Das gilt nur für das eigene Benutzerkonto und braucht keine Adminrechte.
+
+* „Öffnen“ im Kontextmenü von Windows bleibt beim Explorer, ebenso Programme, die `explorer.exe` selbst starten
+* In neuen Versionen von Windows 11 öffnet Windows+E weiterhin den Explorer
+* Vor dem Löschen von `FerroFiles.exe` ausschalten, sonst öffnen sich Ordner per Doppelklick nicht mehr.
+  Beim Deinstallieren passiert das von selbst, `FerroFiles.exe --remove-default` macht dasselbe. Nach dem Verschieben der EXE sie einmal starten
+
 ## Administratorrechte
 
 Startet FerroFiles ohne Adminrechte, fragt es, ob es sich als Administrator neu starten soll (UAC-Abfrage) –
@@ -120,6 +143,7 @@ nicht (Windows-Sicherheit).
 ```powershell
 cargo build --release              # target\release\FerroFiles.exe
 .\build-portable.ps1                # dist\FerroFiles-portable-<version>.zip
+.\build-installer.ps1               # dist\FerroFiles-Setup-<version>.exe (braucht Inno Setup 6.7)
 cargo test --release                # Tests inkl. Kopier-Engine
 python scripts\make_icon.py         # Icon neu erzeugen (assets\ferrofiles.ico/.png, braucht Pillow)
 ```
@@ -128,4 +152,4 @@ python scripts\make_icon.py         # Icon neu erzeugen (assets\ferrofiles.ico/.
 
 1. Version in `Cargo.toml` erhöhen und committen.
 2. `.\release.ps1 -Notes "Was ist neu"` – baut, pusht, setzt das Tag `v<version>` und lädt
-   `FerroFiles.exe` (für den Updater) und das Portable-ZIP als GitHub-Release hoch.
+   `FerroFiles.exe` (für den Updater), Installer und Portable-ZIP als GitHub-Release hoch.
