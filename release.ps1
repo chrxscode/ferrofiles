@@ -33,7 +33,7 @@ git tag -a $tag -m "FerroFiles $version"
 git push origin $tag
 if ($LASTEXITCODE -ne 0) { throw "Tag konnte nicht gepusht werden" }
 
-$ghArgs = @($tag, "target\release\FerroFiles.exe", "dist\FerroFiles-Setup-$version.exe", "dist\FerroFiles-portable-$version.zip", "--title", "FerroFiles $version")
+$ghArgs = @($tag, "target\release\FerroFiles.exe", "dist\FerroFiles-Setup.exe", "dist\FerroFiles-portable-$version.zip", "--title", "FerroFiles $version")
 if ($Notes) { $ghArgs += @("--notes", $Notes) } else { $ghArgs += "--generate-notes" }
 gh release create @ghArgs
 if ($LASTEXITCODE -ne 0) { throw "Release konnte nicht erstellt werden" }

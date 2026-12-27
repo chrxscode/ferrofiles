@@ -18,7 +18,7 @@ A fast file manager for Windows, written in Rust (egui/wgpu).
 
 Get it from the [latest release](https://github.com/chrxscode/ferrofiles/releases/latest):
 
-* **`FerroFiles-Setup-<version>.exe`** installs FerroFiles for your user account, with a Start menu entry and an uninstaller. No administrator rights needed
+* **`FerroFiles-Setup.exe`** installs FerroFiles for your user account, with a Start menu entry and an uninstaller. No administrator rights needed
 * **`FerroFiles.exe`** runs without installation
 * **`FerroFiles-portable-<version>.zip`** also keeps its settings next to the EXE
 
@@ -137,7 +137,7 @@ As administrator, dragging files from the normal Explorer does not work (Windows
 ```powershell
 cargo build --release              # target\release\FerroFiles.exe
 .\build-portable.ps1                # dist\FerroFiles-portable-<version>.zip
-.\build-installer.ps1               # dist\FerroFiles-Setup-<version>.exe (needs Inno Setup 6.7)
+.\build-installer.ps1               # dist\FerroFiles-Setup.exe (needs Inno Setup 6.7)
 cargo test --release                # tests, including the copy engine
 ```
 

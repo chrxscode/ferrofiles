@@ -36,7 +36,8 @@ RestartApplications=no
 Compression=lzma2/max
 SolidCompression=yes
 OutputDir=dist
-OutputBaseFilename=FerroFiles-Setup-{#Version}
+; Ohne Version im Namen: ferroapps.de verlinkt releases/latest/download/FerroFiles-Setup.exe
+OutputBaseFilename=FerroFiles-Setup
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"

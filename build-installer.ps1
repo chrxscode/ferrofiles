@@ -1,4 +1,4 @@
-﻿# Packt target\release\FerroFiles.exe in den Installer dist\FerroFiles-Setup-<version>.exe.
+﻿# Packt target\release\FerroFiles.exe in den Installer dist\FerroFiles-Setup.exe.
 # Vorher build-portable.ps1 ausführen (baut die EXE). Braucht Inno Setup:
 #   winget install --id JRSoftware.InnoSetup --scope user
 
@@ -11,4 +11,4 @@ $iscc = "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(
 if (-not $iscc) { throw "Inno Setup fehlt: winget install --id JRSoftware.InnoSetup --scope user" }
 & $iscc /Qp "/DVersion=$version" installer.iss
 if ($LASTEXITCODE -ne 0) { throw "Installer konnte nicht gebaut werden" }
-Write-Host "Fertig: dist\FerroFiles-Setup-$version.exe"
+Write-Host "Fertig: dist\FerroFiles-Setup.exe"

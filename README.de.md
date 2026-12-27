@@ -16,7 +16,7 @@ Schneller Dateimanager für Windows, geschrieben in Rust (egui/wgpu).
 
 Alles gibt es bei der [neuesten Version](https://github.com/chrxscode/ferrofiles/releases/latest):
 
-* **`FerroFiles-Setup-<version>.exe`** installiert FerroFiles für das eigene Benutzerkonto, mit Eintrag im Startmenü und Deinstallation. Adminrechte sind nicht nötig
+* **`FerroFiles-Setup.exe`** installiert FerroFiles für das eigene Benutzerkonto, mit Eintrag im Startmenü und Deinstallation. Adminrechte sind nicht nötig
 * **`FerroFiles.exe`** läuft ohne Installation
 * **`FerroFiles-portable-<version>.zip`** speichert auch die Einstellungen neben der EXE
 
@@ -143,7 +143,7 @@ nicht (Windows-Sicherheit).
 ```powershell
 cargo build --release              # target\release\FerroFiles.exe
 .\build-portable.ps1                # dist\FerroFiles-portable-<version>.zip
-.\build-installer.ps1               # dist\FerroFiles-Setup-<version>.exe (braucht Inno Setup 6.7)
+.\build-installer.ps1               # dist\FerroFiles-Setup.exe (braucht Inno Setup 6.7)
 cargo test --release                # Tests inkl. Kopier-Engine
 python scripts\make_icon.py         # Icon neu erzeugen (assets\ferrofiles.ico/.png, braucht Pillow)
 ```
